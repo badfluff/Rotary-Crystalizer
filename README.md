@@ -22,6 +22,8 @@ The project contains firmware, a browser dashboard, and optional logging tools f
   - `main.cpp` - pins, PID settings, start-up
   - `ControlTask.hpp/.cpp` - reads the probes, chooses the power and switches the relay in its own task
   - `WebPage.hpp/.cpp` - the page and its commands
+  - `RestartLog.hpp/.cpp` - remembers why the board restarted
+  - `WiFiLink.hpp/.cpp` - connects to the Wi-Fi without waiting for it, and answers at `bath.local`
   - `ProbeBus.hpp/.cpp` - reads all probes once per second, keeps their roles and offsets
   - `Secrets.hpp` - excluded credentials and network secrets
   - `Secrets.example.hpp` - template for `Secrets.hpp`
@@ -39,7 +41,7 @@ The project contains firmware, a browser dashboard, and optional logging tools f
 
 ### 1. Fill in secrets
 
-Copy `src/Secrets.example.hpp` to `src/Secrets.hpp` and fill in your Wi-Fi name and password.
+Copy `src/Secrets.example.hpp` to `src/Secrets.hpp` and fill in your Wi-Fi name and password, and a command password that you make up (at least 8 characters).
 
 `src/Secrets.hpp` is excluded from Git in `.gitignore`, so your credentials stay local.
 
@@ -56,7 +58,9 @@ The second command uploads the web UI files to LittleFS.
 
 ### 3. Access the dashboard
 
-Once the ESP32 is on the network, find its IP from the serial console and open it in a browser.
+Open `http://bath.local` in a browser on the same Wi-Fi. If a device doesn't know that name (some Android phones don't), use the IP address from the serial console.
+
+Everyone on the Wi-Fi can look at the page. Every change, including Stop, needs the command password from `Secrets.hpp`. Type it in the Control panel once; the browser remembers it. It travels unencrypted, so don't use a password you use elsewhere, and don't make the ESP32 reachable from the internet.
 
 The dashboard provides:
 
@@ -86,6 +90,12 @@ If the water probe gives no good reading for 10 seconds, the heater goes off unt
 
 A locked heater stays off until you press Reset on the page. Targets must be between 0 and 80 °C. A restart also ends the run, with the heater off.
 
+## Without Wi-Fi, and after a restart
+
+The bath doesn't need Wi-Fi: it starts, keeps its temperature and watches its limits without it. The blue light blinks fast while there is no connection, and the ESP32 keeps trying.
+
+The ESP32 panel on the page lists the last 10 restarts with their reason, how long the board had been running and its lowest free memory. After a crash these are exact to the second. After a power cut they come from a note that is saved every 10 minutes. The chip can't tell a power cut from the reset button or an upload.
+
 ## Controllers
 
 The PID is `engine/controllers/firmware_pid.cpp` in the crystal-bath-sim repository, the same file the simulator uses. `platformio.ini` names the exact commit. To add your own, see `lib/controllers/src/controller_list.cpp`.
@@ -106,7 +116,7 @@ Use the optional logger to record directly from the ESP32 WebSocket stream:
 python3 tools/esp32_logger.py [host]
 ```
 
-Once running, use commands such as `start`, `stop`, `list`, and `export`.
+Once running, use commands such as `start`, `stop`, `list`, and `export`. `set-target` asks for the command password, or takes it from the environment variable `BATH_PASSWORD`.
 
 ## Tuning notes
 

@@ -2,9 +2,14 @@
 
 #include "ControlTask.hpp"
 #include "ProbeBus.hpp"
+#include "RestartLog.hpp"
 
-/** Serves the page and passes its commands on to the control task. */
-void startWebPage(ControlTask &control, ProbeBus &probes);
+/**
+ * Serves the page and passes its commands on to the control task. Anyone on the
+ * Wi-Fi can look; every change needs the password, in the header X-Password.
+ */
+void startWebPage(ControlTask &control, ProbeBus &probes, const RestartLog &restarts,
+                  const char *password);
 
 /** Sends the latest state to every open page and logger. */
 void broadcastState();
