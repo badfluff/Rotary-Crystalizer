@@ -174,7 +174,14 @@ button:active {
 
 #setTarget,
 #startManual,
+.hold-choices {
+    display: grid;
+    gap: 10px;
+}
+
 #resetFault,
+#continueRun,
+#testAlert,
 #savePlug {
   background: rgba(100, 210, 255, 0.14);
   color: var(--text);

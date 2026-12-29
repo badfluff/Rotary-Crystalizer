@@ -52,10 +52,28 @@
                 <button id="resetFault">Reset</button>
             </section>
 
+            <section class="panel fault-panel" id="holdPanel" hidden>
+                <div>
+                    <h2>The run is on hold</h2>
+                    <p id="holdText"></p>
+                </div>
+                <div class="hold-choices">
+                    <button id="continueRun">Continue from here</button>
+                    <div class="input-row">
+                        <input id="reheatRate" type="number" min="0.1" max="10" step="0.1" value="2" aria-label="Reheating rate in °C per hour">
+                        <button id="reheatRun">Reheat, °C/h</button>
+                    </div>
+                    <button id="endRun" class="danger">End run</button>
+                </div>
+            </section>
+
             <section class="panel controls-panel">
                 <div class="mode-row">
                     <div>Mode: <strong id="mode">–</strong></div>
-                    <button id="stopHeater" class="danger">Stop heating</button>
+                    <div class="input-row">
+                        <button id="holdRun" hidden>Hold</button>
+                        <button id="stopHeater" class="danger">Stop heating</button>
+                    </div>
                 </div>
                 <div class="control-group">
                     <label for="password">Password</label>
@@ -98,6 +116,15 @@
                     <input id="plugAddress" type="text" placeholder="For example 192.168.1.50" aria-label="Address of the smart plug">
                     <button id="savePlug">Save</button>
                 </div>
+            </section>
+
+            <section class="panel probes-panel">
+                <div>
+                    <h2>Alerts</h2>
+                    <p class="hint">Messages to your phone through the ntfy app, for a hold, a locked heater, a silent water probe, a restart during a run, or a hot plate without power.</p>
+                </div>
+                <div id="alertState"></div>
+                <div><button id="testAlert">Send a test</button></div>
             </section>
 
             <section class="panel probes-panel">

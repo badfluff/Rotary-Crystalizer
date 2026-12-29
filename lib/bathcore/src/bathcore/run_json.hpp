@@ -6,6 +6,7 @@
 //                 {"kind": "hold", "duration_h": 2}]}      as in the simulator, or
 //   {"points": {"t_h": [0, 24, 72], "T_C": [55, 54, 35]}}  joined by straight lines
 //
+// "hold_below_C" (default 0.5) is how far the bath may fall below the recipe before it is held.
 // "controller" and "settings" are optional: {"controller": "firmware_pid", "settings": {"Kp": 0.1}}
 #pragma once
 
@@ -106,6 +107,12 @@ inline std::string read_plan(JsonVariantConst json, RunPlan& plan) {
     }
     if (!error.empty()) return error;
 
+    if (!json["hold_below_C"].isNull()) plan.hold_below_C = json_number(json["hold_below_C"]);
+    if (!(plan.hold_below_C >= RunPlan::kMinHoldBelow_C &&
+          plan.hold_below_C <= RunPlan::kMaxHoldBelow_C)) {
+        return "hold_below_C must be from 0.2 to 80";
+    }
+
     plan.controller = find_controller(json["controller"] | "firmware_pid");
     if (!plan.controller) return "There is no controller with this name";
     for (int i = 0; i < plan.controller->n_params; ++i) {
@@ -117,6 +124,7 @@ inline std::string read_plan(JsonVariantConst json, RunPlan& plan) {
 // Writes a plan so that read_plan() makes the same one from it.
 inline void write_plan(const RunPlan& plan, JsonObject json) {
     json["number"] = plan.number;
+    json["hold_below_C"] = plan.hold_below_C;
     json["controller"] = plan.controller->name;
     const JsonObject settings = json["settings"].to<JsonObject>();
     for (int i = 0; i < plan.controller->n_params; ++i) {

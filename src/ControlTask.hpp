@@ -21,9 +21,10 @@ class ControlTask {
 public:
   struct Command {
     // run, change and restore take the plan from _nextPlan
-    enum Type { run, change, manual, stop, resetFault, restore } type;
+    enum Type { run, change, manual, stop, resetFault, restore, hold, goOn, reheat } type;
     bath::ManualSettings limits; // manual
     bath::SavedState saved;      // restore
+    double rate_C_per_h = 0;     // reheat
   };
 
   struct Status {
@@ -42,7 +43,9 @@ public:
     float terms[bath::BathControl::kTerms] = {}; // P, I and D for the PID
     bool relayOn = false;
     float manualLeft_s = 0;
-    float steadyDuty = 0;         // average of the last minute, for the saved state
+    bath::Hold hold = bath::Hold::none;
+    float recipeC = 0;            // differs from the target during a hold
+    bath::RunState state;         // for going on after a restart
     bool restored = false;        // restore() has been carried out
     bool waitingForClock = false; // the recipe stands still until the time is known
   };

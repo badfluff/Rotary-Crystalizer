@@ -110,6 +110,15 @@ void ControlTask::handle(const Command &command) {
   case Command::resetFault:
     _bath.reset_fault();
     break;
+  case Command::hold:
+    _bath.hold(seconds());
+    break;
+  case Command::goOn:
+    _bath.go_on(seconds());
+    break;
+  case Command::reheat:
+    _bath.reheat(command.rate_C_per_h, seconds());
+    break;
   case Command::restore:
     restoreState(command.saved, plan);
     break;
@@ -120,7 +129,7 @@ void ControlTask::restoreState(const bath::SavedState &saved, const bath::Plan &
   _restored = true;
   if (saved.fault != bath::Fault::none) {
     _bath.restore_fault(saved.fault);
-  } else if (plan && _bath.resume(plan, saved.recipe_s, saved.duty, seconds())) {
+  } else if (plan && _bath.resume(plan, saved.state, seconds())) {
     _resume.start(saved, seconds());
   }
 }
@@ -165,7 +174,9 @@ void ControlTask::onReadings() {
   }
   status.relayOn = _heater.isOn();
   status.manualLeft_s = _bath.manual_time_left_s(now);
-  status.steadyDuty = _bath.steady_duty();
+  status.hold = _bath.hold();
+  status.recipeC = _bath.recipe_C(now);
+  status.state = _bath.state(now);
   status.restored = _restored;
   status.waitingForClock = _resume.waiting();
 

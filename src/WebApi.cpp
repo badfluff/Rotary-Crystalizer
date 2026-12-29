@@ -15,6 +15,7 @@ static ProbeBus *probes;
 static const RestartLog *restarts;
 static LogStore *logStore;
 static SmartPlug *plug;
+static Alerts *alerts;
 static const char *password;
 
 // --- Answers ---
@@ -57,6 +58,8 @@ static void onStatus(AsyncWebServerRequest *request) {
     run["number"] = s.plan->number;
     run["controller"] = controller.name;
     run["time_s"] = round(s.runTime_s);
+    run["hold"] = bath::kHoldNames[static_cast<int>(s.hold)];
+    run["recipe_C"] = rounded(s.recipeC);
     run["waiting_for_clock"] = s.waitingForClock; // after a restart
     run["end_s"] = round(s.plan->recipe.end_s()); // 0 for a single target
   }
@@ -68,6 +71,12 @@ static void onStatus(AsyncWebServerRequest *request) {
     log["oldest"] = logStore->oldest();
     log["newest"] = logStore->newest();
   }
+
+  const Alerts::State a = alerts->state();
+  const JsonObject alertState = json["alerts"].to<JsonObject>();
+  alertState["configured"] = a.configured;
+  alertState["waiting"] = a.waiting;
+  alertState["problem"] = a.problem;
 
   const SmartPlug::State p = plug->state();
   if (!p.address.isEmpty()) {
@@ -229,6 +238,62 @@ static void onRunSettings(AsyncWebServerRequest *request, JsonDocument &body) {
   sendPlan(request, control->change(changed));
 }
 
+// Checks what BathControl would refuse, to say why.
+static bool refusedToChangeHold(AsyncWebServerRequest *request, bool wantHold) {
+  const ControlTask::Status s = control->status();
+  const bool held = s.hold == bath::Hold::by_hand || s.hold == bath::Hold::too_cold;
+  if (!s.plan || s.plan->recipe.is_constant()) {
+    refuse(request, 409, "No recipe is running");
+  } else if (s.waitingForClock) {
+    refuse(request, 409, "Still waiting for the time after a restart, try again soon");
+  } else if (wantHold == held) {
+    refuse(request, 409, held ? "The run is on hold already" : "The run isn't on hold");
+  } else {
+    return false;
+  }
+  return true;
+}
+
+// POST /api/run/hold: the recipe stands still at the present target
+static void onHold(AsyncWebServerRequest *request, JsonDocument &) {
+  if (!refusedToChangeHold(request, true)) {
+    send(request, {ControlTask::Command::hold, {}});
+  }
+}
+
+// POST /api/run/continue: go on with the recipe from the present temperature
+static void onContinue(AsyncWebServerRequest *request, JsonDocument &) {
+  if (refusedToChangeHold(request, false)) {
+    return;
+  }
+  const ControlTask::Status s = control->status();
+  if (s.plan->recipe.time_at_or_below(s.state.held_C, s.state.recipe_s) < 0) {
+    refuse(request, 409, "The rest of the recipe is warmer than the bath. Reheat or stop");
+    return;
+  }
+  send(request, {ControlTask::Command::goOn, {}});
+}
+
+// POST /api/run/reheat {"rate_C_per_h": 2}: warm up to where the recipe stopped, then go on
+static void onReheat(AsyncWebServerRequest *request, JsonDocument &body) {
+  const double rate = bath::json_number(body["rate_C_per_h"]);
+  if (!(rate > 0 && rate <= bath::BathControl::kMaxReheat_C_per_h)) {
+    refuse(request, 400, "rate_C_per_h must be above 0, up to 10");
+  } else if (!refusedToChangeHold(request, false)) {
+    send(request, {ControlTask::Command::reheat, {}, {}, rate});
+  }
+}
+
+// POST /api/alerts/test
+static void onTestAlert(AsyncWebServerRequest *request, JsonDocument &) {
+  if (!alerts->state().configured) {
+    refuse(request, 409, "Secrets.hpp has no NTFY_CHANNEL");
+    return;
+  }
+  alerts->add("Test", "Alerts from the crystallizer arrive here.", false);
+  request->send(200, "text/plain", "OK");
+}
+
 // GET /api/run: the whole run that is going on, or null
 static void onGetRun(AsyncWebServerRequest *request) {
   JsonDocument json;
@@ -360,12 +425,14 @@ static void onLog(AsyncWebServerRequest *request) {
 // --- Everything together ---
 
 void startWebApi(ControlTask &controlTask, ProbeBus &probeBus, const RestartLog &restartLog,
-                 LogStore &log, SmartPlug &smartPlug, const char *commandPassword) {
+                 LogStore &log, SmartPlug &smartPlug, Alerts &alertSender,
+                 const char *commandPassword) {
   control = &controlTask;
   probes = &probeBus;
   restarts = &restartLog;
   logStore = &log;
   plug = &smartPlug;
+  alerts = &alertSender;
   password = commandPassword;
 
   if (!LittleFS.begin(true)) {
@@ -382,7 +449,11 @@ void startWebApi(ControlTask &controlTask, ProbeBus &probeBus, const RestartLog 
   server.on("/api/controllers", HTTP_GET, onControllers);
   server.on("/api/run", HTTP_GET, onGetRun);
   onPost("/api/run/settings", onRunSettings); // before /api/run, which would take it too
+  onPost("/api/run/hold", onHold);
+  onPost("/api/run/continue", onContinue);
+  onPost("/api/run/reheat", onReheat);
   onPost("/api/run", onRun);
+  onPost("/api/alerts/test", onTestAlert);
   onPost("/api/manual", onManual);
   onPost("/api/stop", [](AsyncWebServerRequest *request, JsonDocument &) {
     send(request, {ControlTask::Command::stop, {}});

@@ -25,6 +25,7 @@ The project contains the firmware, the ESP32's own web page, and a tool that sav
   - `RestartLog.hpp/.cpp` - remembers why the board restarted
   - `LogStore.hpp/.cpp` - keeps every reading in the flash
   - `SmartPlug.hpp/.cpp` - keeps the hot plate's smart plug on, or cuts it
+  - `Alerts.hpp/.cpp` - sends messages to your phone
   - `WiFiLink.hpp/.cpp` - connects to the Wi-Fi without waiting for it, and answers at `bath.local`
   - `ProbeBus.hpp/.cpp` - reads all probes once per second, keeps their roles and offsets
   - `Secrets.hpp` - excluded credentials and network secrets
@@ -44,7 +45,7 @@ The project contains the firmware, the ESP32's own web page, and a tool that sav
 
 ### 1. Fill in secrets
 
-Copy `src/Secrets.example.hpp` to `src/Secrets.hpp` and fill in your Wi-Fi name and password, and a command password that you make up (at least 8 characters).
+Copy `src/Secrets.example.hpp` to `src/Secrets.hpp` and fill in your Wi-Fi name and password, and a command password that you make up (at least 8 characters). `NTFY_CHANNEL` is for [alerts](#alerts) and can stay empty.
 
 `src/Secrets.hpp` is excluded from Git in `.gitignore`, so your credentials stay local.
 
@@ -90,6 +91,7 @@ If the water probe gives no good reading for 10 seconds, the heater goes off unt
 | Power at 50% or more for 10 minutes, and the water warmed by less than 1 °C | Heater locked |
 | The controller returned an invalid number | Heater locked |
 | 3 crashes within 10 minutes | Heater locked |
+| The bath fell 0.5 °C below the recipe after cooling began | Run on hold, see below |
 | Manual mode reached its temperature or time limit | Heater off |
 
 A locked heater stays off until you press Reset on the page. Targets must be between 0 and 80 °C. A restart doesn't unlock it.
@@ -111,6 +113,22 @@ After a restart or a power cut, a run goes on by itself. Once a minute and at ev
 Manual mode doesn't come back after a restart: the heater stays off. A locked heater stays locked. If the board crashes 3 times within 10 minutes, the heater gets locked too. If the control task hangs for 10 seconds, a watchdog restarts the board.
 
 The ESP32 panel on the page lists the last 10 restarts with their reason, how long the board had been running and its lowest free memory. After a crash these are exact to the second. After a power cut they come from a note that is saved every 10 minutes. The chip can't tell a power cut from the reset button or an upload.
+
+## Holds
+
+If the bath falls too far below the recipe, for example after a power cut, heating it up again would dissolve a part of the crystal. So the ESP32 then keeps the bath at the temperature it has, stops the recipe's clock and sends an alert. It waits until you choose on the page:
+
+- **Continue from here:** skips the part of the recipe that is warmer than the bath, and goes on cooling.
+- **Reheat:** warms up to where the recipe stopped, at up to 10 °C/h, and goes on from there.
+- **End run:** heater off.
+
+The rule applies from the moment the recipe's target begins to fall. Before that there is no crystal yet, so a cold bath simply heats. It is suspended while the target rises. The limit is 0.5 °C, and a run can set another one with `hold_below_C`; 80 means never. **Hold** does the same by hand.
+
+## Alerts
+
+The ESP32 sends messages to your phone through [ntfy.sh](https://ntfy.sh), without the log server. Install the ntfy app, make up a long random channel name, subscribe to it in the app, and write it into `src/Secrets.hpp` as `NTFY_CHANNEL`. Anyone who knows the name can read the messages, so keep it out of Git. **Send a test** on the page shows whether it works.
+
+You hear about a hold, a locked heater, a water probe that is silent for a minute, a hot plate without power for 5 minutes, and a restart during a run. Without internet the last 10 messages wait, but a restart loses them. If the ESP32 itself is dead, or the Wi-Fi, no message can come.
 
 ## Recipes
 
@@ -154,6 +172,9 @@ Times from before the clock was set over the internet are worked out afterwards;
 | `POST /api/run/settings` | `{"Kp": 0.12}`, for the run that is going on |
 | `POST /api/manual` | `{"power": 0.5, "max_temperature": 60, "minutes": 30}` |
 | `POST /api/stop`, `POST /api/fault/reset` | Heater off, and unlock the heater after a fault |
+| `POST /api/run/hold`, `POST /api/run/continue` | Stop the recipe's clock, and go on from the present temperature |
+| `POST /api/run/reheat` | `{"rate_C_per_h": 2}`: warm up to where the recipe stopped, then go on |
+| `POST /api/alerts/test` | Sends a test message |
 | `POST /api/plug` | `{"address": "192.168.1.50"}`, or an empty address for no plug |
 | `POST /api/probes` | `{"address": "28...", "role": "water", "offset": 0.1}` |
 

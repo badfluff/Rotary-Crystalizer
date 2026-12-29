@@ -107,10 +107,17 @@ void LogStore::add(const ControlTask::Status &s) {
     _plan = s.plan;
   }
 
-  item.state = {static_cast<uint32_t>(lround(s.runTime_s)), s.steadyDuty,
-                static_cast<uint8_t>(s.mode == bath::Mode::running), static_cast<uint8_t>(s.fault)};
+  item.state = bath::StateData{static_cast<uint32_t>(lround(s.state.recipe_s)),
+                               static_cast<float>(s.state.duty),
+                               static_cast<uint8_t>(s.mode == bath::Mode::running),
+                               static_cast<uint8_t>(s.fault),
+                               static_cast<uint8_t>(s.state.hold),
+                               static_cast<uint8_t>(s.state.cooling),
+                               static_cast<float>(s.state.held_C)};
   const bool stateChanged = item.newPlan || item.state.running != _lastState.running ||
-                            item.state.fault != _lastState.fault;
+                            item.state.fault != _lastState.fault ||
+                            item.state.hold != _lastState.hold ||
+                            item.state.cooling != _lastState.cooling;
   // Not before the old state has been read and restored, or it would be lost.
   item.saveState = s.restored && (_stateAt_s == 0 || stateChanged ||
                                   item.uptime_s - _stateAt_s >= SAVE_STATE_EVERY_S);
@@ -166,8 +173,8 @@ bath::SavedState LogStore::findState() {
     const auto data = entry.get<bath::StateData>();
     saved.run = data.running ? entry.run : 0;
     saved.fault = static_cast<bath::Fault>(data.fault);
-    saved.recipe_s = data.recipe_s;
-    saved.duty = data.duty;
+    saved.state = {static_cast<double>(data.recipe_s), data.duty, data.cooling != 0,
+                   static_cast<bath::Hold>(data.hold), data.held_C};
     saved.clock = entry.flags & LogEntry::kClockSet ? entry.time : 0;
     break;
   }
@@ -279,6 +286,10 @@ void LogStore::writePlan(const LogEntry &reading) {
     strncpy(setting.name, plan->controller->params[i].name, sizeof(setting.name));
     add(EntryType::setting, setting);
   }
+  bath::SettingData limit{};
+  limit.value = plan->hold_below_C;
+  strncpy(limit.name, "hold_below_C", sizeof(limit.name));
+  add(EntryType::setting, limit);
   const uint16_t count = plan->recipe.size();
   for (uint16_t i = 0; i < count; ++i) {
     const bath::Piece &p = plan->recipe[i];
