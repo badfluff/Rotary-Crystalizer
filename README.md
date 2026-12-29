@@ -23,6 +23,9 @@ The project contains firmware, a browser dashboard, and optional logging tools f
   - `PIDController.hpp` - PID implementation with derivative window and integrator band
   - `TemperatureController.hpp` - target wrapper for the PID controller
   - `Secrets.hpp` - excluded credentials and network secrets
+  - `Secrets.example.hpp` - template for `Secrets.hpp`
+- `lib/bathcore/` - the parts that decide something, in plain C++17 without Arduino
+- `test/` - tests of `bathcore` that run on a PC
 - `data/` - Web dashboard assets
   - `index.html` - dashboard UI
   - `style.css` - dashboard styling
@@ -34,14 +37,7 @@ The project contains firmware, a browser dashboard, and optional logging tools f
 
 ### 1. Fill in secrets
 
-Create or edit `src/Secrets.hpp` with your network credentials:
-
-```cpp
-#pragma once
-
-static const char *WIFI_SSID_STR = "your-ssid";
-static const char *WIFI_PASSWORD_STR = "your-password";
-```
+Copy `src/Secrets.example.hpp` to `src/Secrets.hpp` and fill in your Wi-Fi name and password.
 
 `src/Secrets.hpp` is excluded from Git in `.gitignore`, so your credentials stay local.
 
@@ -100,6 +96,9 @@ The PID controller is tuned for a hot-plate/water system with a relatively slow 
 
 ## Development
 
+- Run the PC tests with `pio test -e native`. They need no board, but on Windows they need a C++ compiler (g++) on the PATH
+- GitHub runs those tests and a full build for every pull request, and reports the firmware size
+- All library versions are fixed in `platformio.ini`; change them there
 - Add new web UI features in `data/script.js` and `data/index.html`
 - Tune PID behavior in `src/main.cpp` and `src/PIDController.hpp`
 - Use `tools/esp32_logger.py` to capture and inspect runtime behavior remotely
