@@ -19,8 +19,8 @@
 class ControlTask {
 public:
   struct Command {
-    enum Type { run, manual, stop, resetFault } type;
-    double target_C;             // run
+    // run and change take the plan from _nextPlan
+    enum Type { run, change, manual, stop, resetFault } type;
     bath::ManualSettings limits; // manual
   };
 
@@ -34,14 +34,15 @@ public:
     float roomC = NAN;
     float offsetsC[bath::kRoles] = {}; // already in the three temperatures
     float targetC = 0;
+    bath::Plan plan;      // the run that is going on, or null
+    double runTime_s = 0; // how far its recipe is
     float duty = 0;
     float terms[bath::BathControl::kTerms] = {}; // P, I and D for the PID
     bool relayOn = false;
     float manualLeft_s = 0;
   };
 
-  ControlTask(int relayPin, bool relayActiveHigh, ProbeBus &probes,
-              const bathsim::ControllerApi &controller, const double *settings);
+  ControlTask(int relayPin, bool relayActiveHigh, ProbeBus &probes);
 
   /** Called in the control task after every reading, so it must be quick. Set it before begin(). */
   void onStatus(std::function<void(const Status &)> work) { _onStatus = work; }
@@ -49,29 +50,30 @@ public:
   /** Heater off, then start the task. Call first in setup(). */
   void begin();
 
-  /** False if the queue is full. */
+  /** These return false if the queue is full. */
   bool send(const Command &command);
+  bool run(const bath::Plan &plan) { return sendPlan(Command::run, plan); }
+  bool change(const bath::Plan &plan) { return sendPlan(Command::change, plan); }
 
   Status status();
-
-  const bathsim::ControllerApi &controller() const { return _controller; }
 
 private:
   static constexpr uint32_t PERIOD_MS = 2000; // the heater's on/off period
 
+  bool sendPlan(Command::Type type, const bath::Plan &plan);
   void loop();
   void handle(const Command &command);
   void onReadings();
   void switchRelay();
 
-  const bathsim::ControllerApi &_controller;
   ProbeBus &_probes;
   SlowPWM _heater;
-  bath::BathControl _bath;
+  bath::BathControl _bath{PERIOD_MS / 1000.0};
   QueueHandle_t _commands = nullptr;
   float _waterC = NAN;
   std::function<void(const Status &)> _onStatus = [](const Status &) {};
 
-  std::mutex _mutex; // guards _status
+  std::mutex _mutex; // guards these two
   Status _status;
+  bath::Plan _nextPlan;
 };

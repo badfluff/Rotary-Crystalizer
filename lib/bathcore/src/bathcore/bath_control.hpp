@@ -6,8 +6,11 @@
 
 #include <bathsim/controller.hpp>
 
+#include <bathcore/recipe.hpp>
 #include <bathcore/safety.hpp>
 #include <cmath>
+#include <cstdint>
+#include <memory>
 
 namespace bath {
 
@@ -20,38 +23,78 @@ struct ManualSettings {
     double time_s = 0;  // stop after this time
 };
 
+// Everything that defines a run. It never changes once it is made, so tasks can share it.
+struct RunPlan {
+    static constexpr int kMaxSettings = 16;
+
+    std::uint16_t number = 0;  // 1, 2, 3, ... for the log
+    Recipe recipe;
+    const bathsim::ControllerApi* controller = nullptr;
+    double settings[kMaxSettings]{};  // of the controller, in its own order
+
+    bool is_valid() const {
+        if (recipe.empty() || !controller || controller->n_params > kMaxSettings) return false;
+        for (int i = 0; i < controller->n_params; ++i) {
+            const bathsim::ParamInfo& info = controller->params[i];
+            if (!(settings[i] >= info.min && settings[i] <= info.max)) return false;
+        }
+        return true;
+    }
+    bool same_controller(const RunPlan& other) const {
+        if (controller != other.controller) return false;
+        for (int i = 0; i < controller->n_params; ++i) {
+            if (settings[i] != other.settings[i]) return false;
+        }
+        return true;
+    }
+};
+using Plan = std::shared_ptr<const RunPlan>;
+
 class BathControl {
 public:
-    static constexpr double kMinTarget_C = 0;
-    static constexpr double kMaxTarget_C = 80;
     static constexpr double kMaxManual_s = 24 * 3600.0;
     static constexpr int kMaxReadings = 8;  // between two decisions; normally there are 2
     static constexpr int kTerms = 3;        // internal values of the controller that are reported
 
-    // `params` are the controller's settings, in its own order.
-    BathControl(const bathsim::ControllerApi& api, const double* params, double period_s)
-        : api_(api), controller_(api.create(params)), period_s_(period_s) {}
-    ~BathControl() { api_.destroy(controller_); }
+    explicit BathControl(double period_s) : period_s_(period_s) {}
+    ~BathControl() { forget_controller(); }
     BathControl(const BathControl&) = delete;
     BathControl& operator=(const BathControl&) = delete;
 
     // --- What a person can ask for. Each returns false and changes nothing if it isn't allowed. ---
 
-    static bool target_ok(double target_C) {
-        return target_C >= kMinTarget_C && target_C <= kMaxTarget_C;  // false for NaN
-    }
     static bool manual_ok(const ManualSettings& m) {
-        return m.duty >= 0 && m.duty <= 1 && target_ok(m.max_C) && m.time_s > 0 &&
+        return m.duty >= 0 && m.duty <= 1 && Recipe::target_ok(m.max_C) && m.time_s > 0 &&
                m.time_s <= kMaxManual_s;
     }
 
-    // Holds a temperature. During a run it only changes the target.
-    bool run(double target_C) {
-        if (mode_ == Mode::fault || !target_ok(target_C)) return false;
-        target_C_ = target_C;
-        if (mode_ != Mode::running) {
-            enter(Mode::running);
-            start_controller(0);
+    // Starts a run. The previous one must have ended.
+    bool run(const Plan& plan, double t_s) {
+        if (mode_ == Mode::fault || mode_ == Mode::running || !plan || !plan->is_valid()) {
+            return false;
+        }
+        forget_controller();
+        plan_ = plan;
+        controller_ = plan->controller->create(plan->settings);
+        recipe_start_s_ = t_s;
+        enter(Mode::running);
+        start_controller(0);
+        return true;
+    }
+
+    // Changes the recipe or the controller's settings of the run that is going on. The clock of the
+    // recipe goes on too. Another controller needs another run.
+    bool change(const Plan& plan) {
+        if (mode_ != Mode::running || !plan || !plan->is_valid()) return false;
+        if (plan->number != plan_->number || plan->controller != plan_->controller) return false;
+        const bool same = plan->same_controller(*plan_);
+        plan_ = plan;
+        if (!same) {
+            // The new settings go on with the power that held the bath.
+            const double duty = steady_duty_;
+            forget_controller();
+            controller_ = plan->controller->create(plan->settings);
+            start_controller(duty);
         }
         return true;
     }
@@ -96,7 +139,7 @@ public:
         if (mode_ == Mode::running && was_lost) {
             // The controller saw nothing for a while. If the bath was steady, go on with the power
             // that held it; otherwise start fresh.
-            const double error = target_C_ - water_C;
+            const double error = target_C(t_ready_s) - water_C;
             start_controller(error > -1 && error < 1 ? steady_duty_ : 0);
         }
         if (n_readings_ == kMaxReadings) {  // drop the oldest
@@ -133,7 +176,13 @@ public:
     Mode mode() const { return mode_; }
     Fault fault() const { return fault_; }
     double duty() const { return duty_; }
-    double target_C() const { return mode_ == Mode::running ? target_C_ : 0; }
+    double target_C(double t_s) const {
+        return mode_ == Mode::running ? plan_->recipe.target_C(recipe_time_s(t_s)) : 0;
+    }
+    // How far the recipe is. It can be past its end; the final target then holds.
+    double recipe_time_s(double t_s) const { return t_s - recipe_start_s_; }
+    // The run that is going on, or null.
+    Plan plan() const { return mode_ == Mode::running ? plan_ : nullptr; }
     double term(int i) const { return mode_ == Mode::running ? terms_[i] : 0; }
     double manual_time_left_s(double t_s) const {
         return mode_ == Mode::manual ? manual_.time_s - (t_s - manual_start_s_) : 0;
@@ -153,8 +202,13 @@ private:
         enter(Mode::fault);
     }
 
+    void forget_controller() {
+        if (controller_) plan_->controller->destroy(controller_);
+        controller_ = nullptr;
+    }
+
     void start_controller(double initial_duty) {
-        api_.reset(controller_, initial_duty);
+        plan_->controller->reset(controller_, initial_duty);
         steady_duty_ = initial_duty;
         for (double& term : terms_) term = 0;
         n_readings_ = 0;
@@ -166,19 +220,26 @@ private:
         bathsim::Context ctx;
         ctx.t = t_s;
         ctx.dt = period_s_;
-        ctx.setpoint = target_C_;
+        const Recipe& recipe = plan_->recipe;
+        ctx.setpoint = recipe.target_C(recipe_time_s(t_s));
+        ctx.setpoint_rate = recipe.rate_C_per_h(recipe_time_s(t_s));
+        ctx.setpoint_data = this;
+        ctx.setpoint_fn = [](const void* self, double time_s) {
+            return static_cast<const BathControl*>(self)->target_C(time_s);
+        };
         ctx.measured = water_C_;
         ctx.readings = bathsim::Readings(readings_, n_readings_);
-        const double raw = api_.update(controller_, &ctx);
+        const bathsim::ControllerApi& api = *plan_->controller;
+        const double raw = api.update(controller_, &ctx);
         n_readings_ = 0;
         has_decided_ = true;
         if (!std::isfinite(raw)) {
             lock(Fault::bad_controller);
             return 0;
         }
-        if (api_.n_telemetry <= kMaxTelemetry) {
+        if (api.n_telemetry <= kMaxTelemetry) {
             double all[kMaxTelemetry] = {};
-            api_.telemetry(controller_, all);
+            api.telemetry(controller_, all);
             for (int i = 0; i < kTerms; ++i) terms_[i] = all[i];
         }
         const double duty = raw < 0 ? 0 : raw > 1 ? 1 : raw;
@@ -186,16 +247,16 @@ private:
         return duty;
     }
 
-    const bathsim::ControllerApi& api_;
-    void* controller_;
-    double period_s_;
+    const double period_s_;
+    Plan plan_;                   // of the current or the last run
+    void* controller_ = nullptr;  // made by plan_->controller
+    double recipe_start_s_ = 0;
 
     Mode mode_ = Mode::idle;
     Fault fault_ = Fault::none;
     Safety safety_;
     double duty_ = 0;
 
-    double target_C_ = 0;
     ManualSettings manual_;
     double manual_start_s_ = 0;
 

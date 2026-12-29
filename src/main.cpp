@@ -1,5 +1,4 @@
 #include <Arduino.h>
-#include <controller_list.hpp>
 
 #include "ControlTask.hpp"
 #include "LED.hpp"
@@ -23,20 +22,9 @@ static const int DEBUG_LED_PIN = 2;
 // If your SSR switches the heater ON when the control pin is LOW, set false.
 static const bool RELAY_ACTIVE_HIGH = true;
 
-// --- PID settings, in the order that firmware_pid.cpp lists them ---
-static const double PID_SETTINGS[] = {
-    0.1,    // Kp: power per °C of error
-    0.0001, // Ki: how fast to learn the power that holds the bath, per °C and second
-    30.0,   // Kd while the water warms: a strong brake against overshoot
-    10.0,   // Kd while it cools: a gentle push, because it cools slowly on its own
-    30.0,   // seconds of history for the slope
-    3.0,    // the integral only learns within this many °C of the target
-};
-
 LED debugLED(DEBUG_LED_PIN);
 ProbeBus probes(ONEWIRE_PIN);
-ControlTask control(RELAY_PIN, RELAY_ACTIVE_HIGH, probes, *find_controller("firmware_pid"),
-                    PID_SETTINGS);
+ControlTask control(RELAY_PIN, RELAY_ACTIVE_HIGH, probes);
 RestartLog restarts;
 LogStore logStore;
 WiFiLink wifi;

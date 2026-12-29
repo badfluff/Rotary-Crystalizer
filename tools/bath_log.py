@@ -18,7 +18,7 @@ from datetime import datetime
 from urllib.request import urlopen
 
 ENTRY_SIZE = 32
-READING, START, CLOCK, OFFSETS = 1, 2, 3, 4
+READING, START, CLOCK, OFFSETS, RUN, SETTING, PIECE = range(1, 8)
 MODES = ('idle', 'running', 'manual', 'fault')
 FAULTS = ('none', 'too_hot', 'not_warming', 'bad_controller')
 # esp_reset_reason() of the ESP32
@@ -78,11 +78,22 @@ def decode(data):
     elif kind == OFFSETS:
         entry.values = dict(zip(('water', 'tote', 'room'),
                                 (v / 256 for v in struct.unpack('<3h', content[:6]))))
+    elif kind == RUN:
+        entry.values = {'controller': text(content)}
+    elif kind == SETTING:
+        entry.values = {'name': text(content[4:]), 'value': struct.unpack('<f', content[:4])[0]}
+    elif kind == PIECE:
+        entry.values = dict(zip(('index', 'count', 'T_C', 'rate_C_per_h', 'start_s'),
+                                struct.unpack('<HHffI', content)))
     return entry
 
 
 def celsius(value):
     return math.nan if value == MISSING else value / 256
+
+
+def text(data):
+    return data.rstrip(b'\0').decode('utf-8', errors='replace')
 
 
 def name(names, index):
@@ -134,7 +145,7 @@ def download(host, after=0):
 
 
 def report(entries, previous):
-    """Prints the restarts, and how many numbers are missing since the previous entry."""
+    """Prints the restarts and runs, and how many numbers are missing since the previous entry."""
     for e in entries:
         if previous and e.number != previous + 1:
             print(f'{e.number - previous - 1} entries before number {e.number} are missing')
@@ -142,6 +153,13 @@ def report(entries, previous):
         if e.type == START:
             when = f'{datetime.fromtimestamp(e.time):%Y-%m-%d %H:%M:%S}' if e.clock_set else 'time unknown'
             print(f'Start {e.boot}, {when}: {e.values["reason"]}')
+        elif e.type == RUN:
+            print(f'Run {e.run} with {e.values["controller"]}')
+        elif e.type == SETTING:
+            print(f'    {e.values["name"]} = {e.values["value"]:.6g}')
+        elif e.type == PIECE:
+            v = e.values
+            print(f'    from {v["start_s"] / 3600:.6g} h: {v["T_C"]:.6g} °C, {v["rate_C_per_h"]:+.6g} °C/h')
     return previous
 
 

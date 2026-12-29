@@ -14,6 +14,10 @@ enum class EntryType : std::uint8_t {
     start = 2,    // the board started
     clock = 3,    // the time became known
     offsets = 4,  // the probes' offsets, at the start and after a change
+    // These three describe a run completely, when it starts and after every change of it.
+    run = 5,      // its controller
+    setting = 6,  // one for each setting of the controller
+    piece = 7,    // one for each straight piece of the target
 };
 
 // All numbers are little-endian, the byte order of both the ESP32 and a PC.
@@ -90,6 +94,22 @@ struct StartData {
 
 struct ClockData {
     std::uint32_t uptime_s;  // seconds since the start, at the moment in `time`
+};
+
+struct RunData {
+    char controller[16];  // its name, cut off if it is longer, and filled up with zeros
+};
+
+struct SettingData {
+    float value;
+    char name[12];  // like the controller's name
+};
+
+struct PieceData {
+    std::uint16_t index, count;
+    float T_C;  // at the start
+    float rate_C_per_h;
+    std::uint32_t start_s;  // since the start of the run
 };
 
 // Scales a number to 16 bits. Too large ones stop at the limit; NaN becomes kMissing.

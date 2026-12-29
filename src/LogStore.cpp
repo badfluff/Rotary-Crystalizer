@@ -75,6 +75,7 @@ void LogStore::add(const ControlTask::Status &s) {
   Item item;
   item.entry.type = static_cast<uint8_t>(EntryType::reading);
   item.entry.flags = bath::reading_flags(s.mode, s.fault, s.relayOn);
+  item.entry.run = s.plan ? s.plan->number : 0;
   stamp(item.entry);
   item.uptime_s = uptimeSeconds();
 
@@ -88,11 +89,20 @@ void LogStore::add(const ControlTask::Status &s) {
     data.terms[i] = bath::to_int16(s.terms[i], 1000);
   }
   item.entry.set(data);
-  item.keep = _pace.keep(static_cast<int32_t>(item.uptime_s - _collectedAt_s), s.mode, s.fault, s.waterValid, s.targetC);
+  // Signed, because someone may have fetched the log just now.
+  const int32_t uncollected = item.uptime_s - _collectedAt_s;
+  item.keep = _pace.keep(uncollected, s.mode, s.fault, s.waterValid, s.targetC);
   for (int i = 0; i < bath::kRoles; ++i) {
     item.offsets[i] = bath::to_int16(s.offsetsC[i], 256);
   }
-  xQueueSend(_queue, &item, 0);
+  item.newPlan = s.plan && s.plan != _lastPlan;
+  if (item.newPlan) {
+    std::lock_guard<std::mutex> lock(_mutex);
+    _plan = s.plan;
+  }
+  if (xQueueSend(_queue, &item, 0) == pdTRUE) {
+    _lastPlan = s.plan; // otherwise it tries again with the next reading
+  }
 }
 
 // --- The log task ---
@@ -150,7 +160,44 @@ void LogStore::write(const Item &item) {
     offsets.set(bath::OffsetsData{_offsets[0], _offsets[1], _offsets[2]});
     write(offsets);
   }
+  if (item.newPlan) {
+    writePlan(entry);
+  }
   if (item.keep) {
     write(entry);
+  }
+}
+
+// Writes down everything about the run that the reading belongs to.
+void LogStore::writePlan(const LogEntry &reading) {
+  bath::Plan plan;
+  {
+    std::lock_guard<std::mutex> lock(_mutex);
+    plan = _plan;
+  }
+  auto add = [&](EntryType type, const auto &data) {
+    LogEntry entry;
+    entry.type = static_cast<uint8_t>(type);
+    entry.time = reading.time;
+    entry.flags = reading.flags & LogEntry::kClockSet;
+    entry.run = plan->number;
+    entry.set(data);
+    write(entry);
+  };
+  bath::RunData run{};
+  strncpy(run.controller, plan->controller->name, sizeof(run.controller));
+  add(EntryType::run, run);
+  for (int i = 0; i < plan->controller->n_params; ++i) {
+    bath::SettingData setting{};
+    setting.value = plan->settings[i];
+    strncpy(setting.name, plan->controller->params[i].name, sizeof(setting.name));
+    add(EntryType::setting, setting);
+  }
+  const uint16_t count = plan->recipe.size();
+  for (uint16_t i = 0; i < count; ++i) {
+    const bath::Piece &p = plan->recipe[i];
+    add(EntryType::piece,
+        bath::PieceData{i, count, static_cast<float>(p.T_C), static_cast<float>(p.rate_C_per_h),
+                        static_cast<uint32_t>(lround(p.start_s))});
   }
 }

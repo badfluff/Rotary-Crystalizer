@@ -64,6 +64,17 @@ class BathLogTest(unittest.TestCase):
         self.assertEqual((first['temperature'], first['sensor_valid']), (40, 1))
         self.assertEqual((second['temperature'], second['sensor_valid']), (40, 0))
 
+    def test_a_run_is_described(self):
+        entries = bath_log.decode_all(
+            entry(1, 5, bath_log.RUN, 0, b'firmware_pid') +
+            entry(2, 5, bath_log.SETTING, 0, struct.pack('<f', 0.5) + b'Kd_rising') +
+            entry(3, 5, bath_log.PIECE, 0, struct.pack('<HHffI', 0, 2, 55, -0.5, 7200)))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            bath_log.report(entries, 0)
+        self.assertEqual(out.getvalue(), 'Run 0 with firmware_pid\n    Kd_rising = 0.5\n'
+                                         '    from 2 h: 55 °C, -0.5 °C/h\n')
+
     def test_following_a_log(self):
         """A server that is away for a moment, and answers with one new entry each time."""
         numbers = iter(range(2, 5))
