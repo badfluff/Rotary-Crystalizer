@@ -18,6 +18,7 @@ enum class EntryType : std::uint8_t {
     run = 5,      // its controller
     setting = 6,  // one for each setting of the controller
     piece = 7,    // one for each straight piece of the target
+    state = 8,    // what the board needs to go on after a restart, once a minute
 };
 
 // All numbers are little-endian, the byte order of both the ESP32 and a PC.
@@ -110,6 +111,13 @@ struct PieceData {
     float T_C;  // at the start
     float rate_C_per_h;
     std::uint32_t start_s;  // since the start of the run
+};
+
+struct StateData {
+    std::uint32_t recipe_s;  // how far the recipe is; the entry says which run and when
+    float duty;              // average power of the last minute
+    std::uint8_t running;    // 1 during a run
+    std::uint8_t fault;      // bath::Fault
 };
 
 // Scales a number to 16 bits. Too large ones stop at the limit; NaN becomes kMissing.

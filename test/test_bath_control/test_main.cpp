@@ -1,5 +1,6 @@
 // Runs on the PC: pio test -e native
 #include <bathcore/bath_control.hpp>
+#include <bathcore/resume.hpp>
 #include <controller_list.hpp>
 #include <unity.h>
 
@@ -236,6 +237,64 @@ static void test_a_plug_that_is_off_is_not_a_fault() {
     TEST_ASSERT_DOUBLE_WITHIN(0.02, 0.8, g_reset_duty);
 }
 
+static void test_resuming_waits_for_the_clock() {
+    g_answer = 0.3;
+    Recipe recipe;
+    recipe.step(40, 1);
+    recipe.ramp(30, 5);
+    SavedState saved;
+    saved.recipe_s = 2 * 3600;  // the target was 35
+    saved.clock = 1798500000;
+    Rig rig;
+    rig.water_C = 34.8;
+    TEST_ASSERT_TRUE(rig.bath.resume(rig.plan(recipe), saved.recipe_s, 0.25, rig.t));
+    ResumeClock resume;
+    resume.start(saved, rig.t);
+    double position;
+    rig.seconds(100);
+    TEST_ASSERT_FALSE(resume.ready(rig.t, 0, position));
+    TEST_ASSERT_EQUAL_DOUBLE(35, rig.bath.target_C(rig.t));
+    TEST_ASSERT_DOUBLE_WITHIN(1e-6, 0.25, g_reset_duty);  // it starts with the old power
+    // The board was off for 10 minutes in all.
+    TEST_ASSERT_TRUE(resume.ready(rig.t, saved.clock + 600, position));
+    TEST_ASSERT_FALSE(resume.ready(rig.t, saved.clock + 600, position));  // only once
+    rig.bath.continue_recipe(position, rig.t);
+    TEST_ASSERT_DOUBLE_WITHIN(1e-6, 35 - 5.0 / 6, rig.bath.target_C(rig.t));
+    rig.seconds(1800);
+    TEST_ASSERT_DOUBLE_WITHIN(1e-6, 32.5 - 5.0 / 6, rig.bath.target_C(rig.t));
+}
+
+static void test_resuming_without_a_clock() {
+    SavedState saved;
+    saved.recipe_s = 500;
+    saved.clock = 1798500000;
+    ResumeClock resume;
+    double position = 0;
+    resume.start(saved, 10);
+    TEST_ASSERT_FALSE(resume.ready(609, 0, position));
+    TEST_ASSERT_TRUE(resume.ready(610, 0, position));
+    TEST_ASSERT_EQUAL_DOUBLE(500, position);
+    saved.clock = 0;  // nobody knows when it was saved, so there is no point in waiting
+    resume.start(saved, 10);
+    TEST_ASSERT_TRUE(resume.ready(11, 0, position));
+    TEST_ASSERT_EQUAL_DOUBLE(500, position);
+}
+
+static void test_a_cold_bath_does_not_resume_with_the_old_power() {
+    Rig rig;
+    rig.water_C = 20;
+    rig.bath.resume(rig.plan(Recipe::constant(50)), 0, 0.25, rig.t);
+    rig.seconds(3);
+    TEST_ASSERT_EQUAL_DOUBLE(0, g_reset_duty);
+}
+
+static void test_a_lock_survives_a_restart() {
+    Rig rig;
+    rig.bath.restore_fault(Fault::too_hot);
+    expect(rig, Mode::fault, 0);
+    TEST_ASSERT_FALSE(rig.run(40));
+}
+
 static void test_no_heat_before_the_first_reading() {
     g_answer = 1;
     BathControl bath(2);
@@ -398,6 +457,10 @@ int main() {
     RUN_TEST(test_manual_needs_all_three_limits);
     RUN_TEST(test_lost_water_probe_stops_the_heater_and_it_resumes);
     RUN_TEST(test_a_plug_that_is_off_is_not_a_fault);
+    RUN_TEST(test_resuming_waits_for_the_clock);
+    RUN_TEST(test_resuming_without_a_clock);
+    RUN_TEST(test_a_cold_bath_does_not_resume_with_the_old_power);
+    RUN_TEST(test_a_lock_survives_a_restart);
     RUN_TEST(test_no_heat_before_the_first_reading);
     RUN_TEST(test_too_hot_locks_until_reset);
     RUN_TEST(test_not_warming_locks);

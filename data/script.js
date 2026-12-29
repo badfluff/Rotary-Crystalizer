@@ -11,6 +11,7 @@ const FAULTS = {
   too_hot: 'The water was hotter than 85 °C.',
   not_warming: 'The heater ran at 50% or more for 10 minutes and the water warmed by less than 1 °C. Check that the water probe is in the water and the hot plate is on.',
   bad_controller: 'The controller returned an invalid number.',
+  crashes: 'The ESP32 crashed 3 times within 10 minutes, so the run was not continued. The ESP32 panel lists the restarts.',
 };
 const RESTART_REASONS = {
   power_on: 'Power on, reset button or upload',
@@ -117,6 +118,7 @@ function showStatus(status) {
     const { number, controller, time_s: time, end_s: end } = status.run;
     mode += `, run ${number} with ${controller}`;
     if (end > 0) mode += time < end ? `, ${formatDuration(time)} of ${formatDuration(end)}` : ', recipe finished';
+    if (status.run.waiting_for_clock) mode += '. Went on after a restart, the target waits until the ESP32 knows the time';
   }
   byId('mode').textContent = mode;
   byId('faultPanel').hidden = status.fault === 'none';

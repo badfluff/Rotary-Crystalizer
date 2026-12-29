@@ -42,6 +42,16 @@ bath::PlugOrder plugOrder() {
   return status.waterValid ? bath::PlugOrder::on : bath::PlugOrder::none;
 }
 
+// Called once after a start, with what the board was doing before.
+void goOn(bath::SavedState saved, const bath::Plan &plan) {
+  if (saved.fault == bath::Fault::none && restarts.keepsCrashing()) {
+    saved.fault = bath::Fault::crashes; // going on wouldn't help
+  }
+  while (!control.restore(saved, plan)) {
+    delay(100);
+  }
+}
+
 void setup() {
   Serial.begin(115200);
   control.onStatus([](const ControlTask::Status &status) { logStore.add(status); });
@@ -50,7 +60,7 @@ void setup() {
   debugLED.begin();
 
   restarts.begin();
-  logStore.begin(restarts);
+  logStore.begin(restarts, goOn);
   wifi.begin(WIFI_SSID_STR, WIFI_PASSWORD_STR); // doesn't wait for a connection
   plug.begin(plugOrder);
   startWebApi(control, probes, restarts, logStore, plug, COMMAND_PASSWORD);

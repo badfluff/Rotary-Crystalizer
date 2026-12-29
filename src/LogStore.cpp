@@ -1,6 +1,8 @@
 #include "LogStore.hpp"
 
+#include <ArduinoJson.h>
 #include <Preferences.h>
+#include <bathcore/run_json.hpp>
 #include <esp_random.h>
 #include <esp_timer.h>
 #include <time.h>
@@ -10,6 +12,9 @@ using bath::LogEntry;
 
 static const char *STORE = "log"; // area in the ESP32's settings flash
 static const char *NAME_KEY = "name";
+static const char *PLAN_KEY = "plan"; // the last run as JSON
+
+static constexpr uint32_t SAVE_STATE_EVERY_S = 60;
 
 // --- The flash ---
 
@@ -46,7 +51,8 @@ static void stamp(LogEntry &entry) {
   }
 }
 
-void LogStore::begin(const RestartLog &restarts) {
+void LogStore::begin(const RestartLog &restarts, Restore restore) {
+  _restore = restore;
   _partition.partition = esp_partition_find_first(static_cast<esp_partition_type_t>(0x40),
                                                   ESP_PARTITION_SUBTYPE_ANY, "log");
   if (!_partition.partition) {
@@ -62,7 +68,7 @@ void LogStore::begin(const RestartLog &restarts) {
 
   _queue = xQueueCreate(32, sizeof(Item)); // half a minute
   // Core 1 like the control task, but far below it.
-  xTaskCreatePinnedToCore([](void *self) { static_cast<LogStore *>(self)->loop(); }, "log", 4096,
+  xTaskCreatePinnedToCore([](void *self) { static_cast<LogStore *>(self)->loop(); }, "log", 8192,
                           this, 1, nullptr, 1);
 }
 
@@ -100,8 +106,21 @@ void LogStore::add(const ControlTask::Status &s) {
     std::lock_guard<std::mutex> lock(_mutex);
     _plan = s.plan;
   }
+
+  item.state = {static_cast<uint32_t>(lround(s.runTime_s)), s.steadyDuty,
+                static_cast<uint8_t>(s.mode == bath::Mode::running), static_cast<uint8_t>(s.fault)};
+  const bool stateChanged = item.newPlan || item.state.running != _lastState.running ||
+                            item.state.fault != _lastState.fault;
+  // Not before the old state has been read and restored, or it would be lost.
+  item.saveState = s.restored && (_stateAt_s == 0 || stateChanged ||
+                                  item.uptime_s - _stateAt_s >= SAVE_STATE_EVERY_S);
+
   if (xQueueSend(_queue, &item, 0) == pdTRUE) {
     _lastPlan = s.plan; // otherwise it tries again with the next reading
+    if (item.saveState) {
+      _lastState = item.state;
+      _stateAt_s = item.uptime_s;
+    }
   }
 }
 
@@ -111,6 +130,8 @@ void LogStore::loop() {
   _log.begin();
   loadName();
   _newest = _log.newest();
+  const bath::SavedState saved = findState();
+  _restore(saved, saved.run ? loadPlan(saved.run) : nullptr);
   write(_start);
   _ready = true;
   for (;;) {
@@ -128,6 +149,61 @@ void LogStore::loadName() {
   if (_log.newest() == 0 || store.getString(NAME_KEY, _name, sizeof(_name)) == 0) {
     snprintf(_name, sizeof(_name), "%08lx", (unsigned long)esp_random());
     store.putString(NAME_KEY, _name);
+  }
+  store.end();
+}
+
+// The newest saved state. There is one every minute, so it can't be far back.
+bath::SavedState LogStore::findState() {
+  const uint32_t newest = _log.newest();
+  const uint32_t oldest = max(_log.oldest(newest), newest > 1000 ? newest - 1000 : 1);
+  bath::SavedState saved;
+  LogEntry entry;
+  for (uint32_t number = newest; number >= oldest && number > 0; --number) {
+    if (!_log.read(number, entry) || entry.type != static_cast<uint8_t>(EntryType::state)) {
+      continue;
+    }
+    const auto data = entry.get<bath::StateData>();
+    saved.run = data.running ? entry.run : 0;
+    saved.fault = static_cast<bath::Fault>(data.fault);
+    saved.recipe_s = data.recipe_s;
+    saved.duty = data.duty;
+    saved.clock = entry.flags & LogEntry::kClockSet ? entry.time : 0;
+    break;
+  }
+  return saved;
+}
+
+// The plan is in the settings flash, because a run can be longer than the log. Null if the saved
+// one belongs to another run.
+bath::Plan LogStore::loadPlan(uint16_t number) {
+  Preferences store;
+  store.begin(STORE, true);
+  std::string text(store.getBytesLength(PLAN_KEY), '\0');
+  store.getBytes(PLAN_KEY, text.data(), text.size());
+  store.end();
+  JsonDocument json;
+  auto plan = std::make_shared<bath::RunPlan>();
+  if (deserializeJson(json, text) || json["number"] != number ||
+      !bath::read_plan(json.as<JsonVariantConst>(), *plan).empty()) {
+    Serial.println("Could not read the plan of the last run, so it doesn't go on");
+    return nullptr;
+  }
+  plan->number = number;
+  return plan;
+}
+
+void LogStore::savePlan(const bath::RunPlan &plan) {
+  JsonDocument json;
+  bath::write_plan(plan, json.to<JsonObject>());
+  std::string text;
+  serializeJson(json, text);
+  Preferences store;
+  store.begin(STORE, false);
+  std::string old(store.getBytesLength(PLAN_KEY), '\0');
+  store.getBytes(PLAN_KEY, old.data(), old.size());
+  if (text != old && store.putBytes(PLAN_KEY, text.data(), text.size()) != text.size()) {
+    Serial.println("Could not save the plan of the run");
   }
   store.end();
 }
@@ -166,6 +242,15 @@ void LogStore::write(const Item &item) {
   if (item.keep) {
     write(entry);
   }
+  if (item.saveState) { // after the plan, so there is always one that belongs to it
+    LogEntry state;
+    state.type = static_cast<uint8_t>(EntryType::state);
+    state.time = entry.time;
+    state.flags = entry.flags & LogEntry::kClockSet;
+    state.run = entry.run;
+    state.set(item.state);
+    write(state);
+  }
 }
 
 // Writes down everything about the run that the reading belongs to.
@@ -175,6 +260,7 @@ void LogStore::writePlan(const LogEntry &reading) {
     std::lock_guard<std::mutex> lock(_mutex);
     plan = _plan;
   }
+  savePlan(*plan);
   auto add = [&](EntryType type, const auto &data) {
     LogEntry entry;
     entry.type = static_cast<uint8_t>(type);

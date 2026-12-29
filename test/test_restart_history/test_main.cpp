@@ -2,6 +2,8 @@
 #include <bathcore/restart_history.hpp>
 #include <unity.h>
 
+#include <initializer_list>
+
 using namespace bath;
 
 void setUp() {}
@@ -52,11 +54,40 @@ static void test_only_the_last_ten_are_kept() {
     TEST_ASSERT_EQUAL_INT(16, history.newest(9).reason);
 }
 
+static RestartHistory after(std::initializer_list<Restart> restarts) {
+    RestartHistory history;
+    for (const Restart& restart : restarts) history.add(restart);
+    return history;
+}
+
+static Restart ended_by(int reason, std::uint32_t uptime_s, bool exact = true) {
+    Restart restart;
+    restart.reason = static_cast<std::uint8_t>(reason);
+    restart.exact = exact;
+    restart.before.uptime_s = uptime_s;
+    return restart;
+}
+
+static void test_three_quick_crashes_are_noticed() {
+    const int panic = 4, watchdog = 6, power_on = 1;
+    // The time before the first crash doesn't matter.
+    TEST_ASSERT_TRUE(after({ended_by(panic, 90000), ended_by(watchdog, 300), ended_by(panic, 300)})
+                         .keeps_crashing());
+    TEST_ASSERT_FALSE(after({ended_by(panic, 5), ended_by(panic, 301), ended_by(panic, 300)})
+                          .keeps_crashing());
+    TEST_ASSERT_FALSE(after({ended_by(panic, 5), ended_by(panic, 5)}).keeps_crashing());
+    // Someone unplugged it and plugged it in again.
+    TEST_ASSERT_FALSE(after({ended_by(panic, 5), ended_by(panic, 5), ended_by(panic, 5),
+                             ended_by(power_on, 5)})
+                          .keeps_crashing());
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_note_is_only_valid_after_closing);
     RUN_TEST(test_random_memory_is_not_a_note);
     RUN_TEST(test_newest_restart_comes_first);
     RUN_TEST(test_only_the_last_ten_are_kept);
+    RUN_TEST(test_three_quick_crashes_are_noticed);
     return UNITY_END();
 }

@@ -7,8 +7,9 @@
 namespace bath {
 
 // Why the heater was locked. Only a person can clear it.
-enum class Fault { none, too_hot, not_warming, bad_controller };
-constexpr const char* kFaultNames[] = {"none", "too_hot", "not_warming", "bad_controller"};
+enum class Fault { none, too_hot, not_warming, bad_controller, crashes };
+constexpr const char* kFaultNames[] = {"none", "too_hot", "not_warming", "bad_controller",
+                                       "crashes"};
 
 class Safety {
 public:

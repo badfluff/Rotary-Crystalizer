@@ -21,6 +21,9 @@ public:
   uint32_t starts() const { return _history.total(); }
   const bath::Restart &latest() const { return _history.newest(0); }
 
+  /** Three crashes within 10 minutes. */
+  bool keepsCrashing() const { return _history.keeps_crashing(); }
+
   /** The last restarts, for the page. */
   String json() const;
 
