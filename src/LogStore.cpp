@@ -288,7 +288,7 @@ void LogStore::writePlan(const LogEntry &reading) {
   }
   bath::SettingData limit{};
   limit.value = plan->hold_below_C;
-  strncpy(limit.name, "hold_below_C", sizeof(limit.name));
+  memcpy(limit.name, "hold_below_C", sizeof(limit.name)); // exactly 12 letters
   add(EntryType::setting, limit);
   const uint16_t count = plan->recipe.size();
   for (uint16_t i = 0; i < count; ++i) {
