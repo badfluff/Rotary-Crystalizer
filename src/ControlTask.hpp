@@ -3,6 +3,7 @@
 #include <Arduino.h>
 #include <bathcore/bath_control.hpp>
 
+#include <functional>
 #include <mutex>
 
 #include "PWMController.hpp"
@@ -31,6 +32,7 @@ public:
     float waterC = NAN;      // last good reading; NAN before the first
     float toteC = NAN;       // NAN if the probe is missing or has no role
     float roomC = NAN;
+    float offsetsC[bath::kRoles] = {}; // already in the three temperatures
     float targetC = 0;
     float duty = 0;
     float terms[bath::BathControl::kTerms] = {}; // P, I and D for the PID
@@ -40,6 +42,9 @@ public:
 
   ControlTask(int relayPin, bool relayActiveHigh, ProbeBus &probes,
               const bathsim::ControllerApi &controller, const double *settings);
+
+  /** Called in the control task after every reading, so it must be quick. Set it before begin(). */
+  void onStatus(std::function<void(const Status &)> work) { _onStatus = work; }
 
   /** Heater off, then start the task. Call first in setup(). */
   void begin();
@@ -62,6 +67,7 @@ private:
   bath::BathControl _bath;
   QueueHandle_t _commands = nullptr;
   float _waterC = NAN;
+  std::function<void(const Status &)> _onStatus = [](const Status &) {};
 
   std::mutex _mutex; // guards _status
   Status _status;

@@ -18,11 +18,13 @@ The project contains firmware, a browser dashboard, and optional logging tools f
 ## Repository Layout
 
 - `platformio.ini` - PlatformIO configuration for `esp32doit-devkit-v1`
+- `partitions.csv` - how the ESP32's flash is divided
 - `src/` - Firmware source code
   - `main.cpp` - pins, PID settings, start-up
   - `ControlTask.hpp/.cpp` - reads the probes, chooses the power and switches the relay in its own task
   - `WebPage.hpp/.cpp` - the page and its commands
   - `RestartLog.hpp/.cpp` - remembers why the board restarted
+  - `LogStore.hpp/.cpp` - keeps every reading in the flash
   - `WiFiLink.hpp/.cpp` - connects to the Wi-Fi without waiting for it, and answers at `bath.local`
   - `ProbeBus.hpp/.cpp` - reads all probes once per second, keeps their roles and offsets
   - `Secrets.hpp` - excluded credentials and network secrets
@@ -34,6 +36,7 @@ The project contains firmware, a browser dashboard, and optional logging tools f
   - `index.html` - dashboard UI
   - `style.css` - dashboard styling
   - `script.js` - live telemetry, logging, and IndexedDB storage
+- `tools/bath_log.py` - saves the ESP32's own log as CSV
 - `tools/esp32_logger.py` - optional Python WebSocket logger for remote recording
 - `analyze/` - analysis tools and logs
 
@@ -54,7 +57,7 @@ pio run -e esp32doit-devkit-v1 --target upload
 pio run -e esp32doit-devkit-v1 --target uploadfs
 ```
 
-The second command uploads the web UI files to LittleFS.
+The second command uploads the web UI files to LittleFS. When you update from a version without `partitions.csv`, run both once: the page's area has a new size, so the old page is erased. The probe roles and offsets stay.
 
 ### 3. Access the dashboard
 
@@ -103,6 +106,16 @@ The PID is `engine/controllers/firmware_pid.cpp` in the crystal-bath-sim reposit
 ## Logging
 
 New columns: `T_tote`, `T_room`, `relay_on` (at the moment of the reading) and `sensor_valid`, `control_mode` (idle, running, manual or fault). If the water probe doesn't answer, `sensor_valid` is 0 and `temperature` repeats the last good reading. All temperatures include the offset.
+
+### On the ESP32
+
+The ESP32 keeps every reading of about the last 11 hours in its own flash, whether or not anything is connected, and also through a restart or a power cut. A power cut costs at most the entry that was being written. To save it all as a CSV file:
+
+```bash
+python3 tools/bath_log.py [host] [file.csv]
+```
+
+The host is `http://bath.local` unless you give another one. Times from before the clock was set over the internet are worked out afterwards; without internet since the start, they stay empty. `log_entry.hpp` in `lib/bathcore` describes the 32 bytes of an entry.
 
 ### Browser logging
 

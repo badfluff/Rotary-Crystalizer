@@ -99,6 +99,9 @@ void ControlTask::onReadings() {
   status.waterC = _waterC;
   status.toteC = tote.valid ? tote.tempC : NAN;
   status.roomC = room.valid ? room.tempC : NAN;
+  status.offsetsC[0] = water.offsetC;
+  status.offsetsC[1] = tote.offsetC;
+  status.offsetsC[2] = room.offsetC;
   status.targetC = _bath.target_C();
   status.duty = _bath.duty();
   for (int i = 0; i < bath::BathControl::kTerms; ++i) {
@@ -107,7 +110,10 @@ void ControlTask::onReadings() {
   status.relayOn = _heater.isOn();
   status.manualLeft_s = _bath.manual_time_left_s(now);
 
-  std::lock_guard<std::mutex> lock(_mutex);
-  status.count = _status.count + 1;
-  _status = status;
+  {
+    std::lock_guard<std::mutex> lock(_mutex);
+    status.count = _status.count + 1;
+    _status = status;
+  }
+  _onStatus(status);
 }

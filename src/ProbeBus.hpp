@@ -19,6 +19,7 @@ public:
   struct Reading {
     bool valid = false;
     float tempC = 0; // with the offset
+    float offsetC = 0;
   };
 
   explicit ProbeBus(int pin) : _wire(pin), _dallas(&_wire) {}

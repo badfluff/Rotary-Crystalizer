@@ -8,6 +8,7 @@ static AsyncWebSocket ws("/ws");
 static ControlTask *control;
 static ProbeBus *probes;
 static const RestartLog *restarts;
+static LogStore *logStore;
 static const char *password;
 
 static String jsonNumber(float value, int decimals) {
@@ -141,11 +142,62 @@ static void onSetProbe(AsyncWebServerRequest *request) {
   request->send(200, "text/plain", "OK");
 }
 
+// GET /api/log?after=N: all entries after number N as they are in the flash, 32 bytes each. The
+// log's name is in the header X-Log-Name, and the numbers that exist in X-Log-Oldest and -Newest.
+static void onLog(AsyncWebServerRequest *request) {
+  if (!logStore->ready()) {
+    request->send(503, "text/plain", "The log isn't ready");
+    return;
+  }
+  // The answer is made piece by piece while it is sent, because 1.25 MB don't fit in memory.
+  struct Progress {
+    uint32_t next, newest;
+    bath::LogEntry entry;
+    size_t sent = sizeof(bath::LogEntry); // bytes of `entry` that are done
+  };
+  Progress progress;
+  const uint32_t oldest = logStore->oldest();
+  progress.newest = logStore->newest();
+  const uint32_t after =
+      request->hasParam("after") ? strtoul(request->getParam("after")->value().c_str(), nullptr, 10)
+                                 : 0;
+  progress.next = after >= progress.newest ? progress.newest + 1 : max(after + 1, oldest);
+
+  AsyncWebServerResponse *response = request->beginChunkedResponse(
+      "application/octet-stream", [progress](uint8_t *buffer, size_t size, size_t) mutable {
+        size_t used = 0;
+        while (used < size) {
+          if (progress.sent == sizeof(progress.entry)) {
+            // Skip numbers that a power cut left unused.
+            while (progress.next <= progress.newest &&
+                   !logStore->read(progress.next, progress.entry)) {
+              ++progress.next;
+            }
+            if (progress.next > progress.newest) {
+              break; // 0 bytes mean the end
+            }
+            ++progress.next;
+            progress.sent = 0;
+          }
+          const size_t n = min(size - used, sizeof(progress.entry) - progress.sent);
+          memcpy(buffer + used, reinterpret_cast<uint8_t *>(&progress.entry) + progress.sent, n);
+          progress.sent += n;
+          used += n;
+        }
+        return used;
+      });
+  response->addHeader("X-Log-Name", logStore->name());
+  response->addHeader("X-Log-Oldest", String(oldest));
+  response->addHeader("X-Log-Newest", String(progress.newest));
+  request->send(response);
+}
+
 void startWebPage(ControlTask &controlTask, ProbeBus &probeBus, const RestartLog &restartLog,
-                  const char *commandPassword) {
+                  LogStore &log, const char *commandPassword) {
   control = &controlTask;
   probes = &probeBus;
   restarts = &restartLog;
+  logStore = &log;
   password = commandPassword;
 
   if (!LittleFS.begin(true)) {
@@ -163,6 +215,7 @@ void startWebPage(ControlTask &controlTask, ProbeBus &probeBus, const RestartLog
     request->send(200, "application/json", probes->json());
   });
   server.on("/probes", HTTP_POST, withPassword(onSetProbe));
+  server.on("/api/log", HTTP_GET, onLog);
   server.on("/system", HTTP_GET, [](AsyncWebServerRequest *request) {
     request->send(200, "application/json", restarts->json());
   });
