@@ -8,6 +8,7 @@
 #include "RestartLog.hpp"
 #include "Secrets.hpp"
 #include "SmartPlug.hpp"
+#include "Updates.hpp"
 #include "WebApi.hpp"
 #include "WiFiLink.hpp"
 
@@ -35,6 +36,7 @@ RestartLog restarts;
 LogStore logStore;
 SmartPlug plug;
 Alerts alerts;
+Updates updates;
 WiFiLink wifi;
 
 // What the smart plug should do. A stuck relay heats in every mode, so the power is only cut in a
@@ -75,12 +77,27 @@ void setup() {
   logStore.begin(restarts, goOn);
   wifi.begin(WIFI_SSID_STR, WIFI_PASSWORD_STR); // doesn't wait for a connection
   plug.begin(plugOrder);
-  startWebApi(control, probes, restarts, logStore, plug, alerts, COMMAND_PASSWORD);
+  startWebApi(control, probes, restarts, logStore, plug, alerts, updates, COMMAND_PASSWORD);
+  updates.begin(COMMAND_PASSWORD);
 }
 
-// Only Wi-Fi and the light. The bath doesn't depend on this.
+// Only Wi-Fi, updates and the light. The bath doesn't depend on this.
 void loop() {
   wifi.update();
+
+  static uint32_t lastCount = 0, changedAtMs = 0;
+  const ControlTask::Status status = control.status();
+  if (status.count != lastCount) {
+    lastCount = status.count;
+    changedAtMs = millis();
+  }
+  const bool controls = lastCount > 0 && millis() - changedAtMs < 5000;
+  const bool heating = status.mode == bath::Mode::running || status.mode == bath::Mode::manual;
+  // After a start, first find out whether a run goes on.
+  const bool known = status.restored || !logStore.available();
+  updates.update(wifi.connected(), known && !heating,
+                 controls && logStore.ready() && wifi.connected());
+
   restarts.update();
   debugLED.flash(wifi.connected() ? 1500 : 100); // blinks fast while there is no Wi-Fi
   delay(10);

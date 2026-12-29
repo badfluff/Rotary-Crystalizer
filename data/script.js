@@ -132,7 +132,7 @@ function showStatus(status) {
   showPlug(status.plug);
   showAlerts(status.alerts);
 
-  const { log } = status;
+  const { log, firmware } = status;
   byId('systemState').textContent = [
     `Running for ${formatDuration(status.uptime_s)}.`,
     `Free memory ${kilobytes(status.free_memory)}, lowest ${kilobytes(status.lowest_memory)}.`,
@@ -140,6 +140,8 @@ function showStatus(status) {
     status.time ? '' : 'The clock isn\'t set yet.',
     log.ready ? `The log holds the entries ${log.oldest} to ${log.newest}.` : 'The log isn\'t ready.',
     `Started ${status.starts} times in all.`,
+    `Firmware ${firmware.version}${firmware.on_trial ? ', on trial after an update' : ''}.`,
+    firmware.went_back ? 'The last update didn\'t work, so this is the version before it.' : '',
   ].filter(Boolean).join(' ');
 }
 
