@@ -1,0 +1,113 @@
+#include "ControlTask.hpp"
+
+#include <esp_timer.h>
+
+using bath::Role;
+
+// Seconds since start. 64 bits, so it doesn't start again at 0 like millis().
+static double seconds() { return esp_timer_get_time() / 1e6; }
+
+ControlTask::ControlTask(int relayPin, bool relayActiveHigh, ProbeBus &probes,
+                         const bathsim::ControllerApi &controller, const double *settings)
+    : _probes(probes), _heater(relayPin, PERIOD_MS, relayActiveHigh),
+      _bath(controller, settings, PERIOD_MS / 1000.0) {}
+
+void ControlTask::begin() {
+  _heater.begin();
+  _commands = xQueueCreate(8, sizeof(Command));
+  // Core 1, above Arduino's loop(). Wi-Fi and the web server use core 0.
+  const BaseType_t started = xTaskCreatePinnedToCore(
+      [](void *self) { static_cast<ControlTask *>(self)->loop(); }, "control", 8192, this, 5,
+      nullptr, 1);
+  if (!_commands || started != pdPASS) {
+    Serial.println("Could not start the control task. The heater stays off.");
+  }
+}
+
+bool ControlTask::send(const Command &command) {
+  return _commands && xQueueSend(_commands, &command, 0) == pdTRUE;
+}
+
+ControlTask::Status ControlTask::status() {
+  std::lock_guard<std::mutex> lock(_mutex);
+  return _status;
+}
+
+void ControlTask::loop() {
+  _probes.begin();
+  // Fetching the readings takes a few dozen ms. Keep the relay on time meanwhile.
+  _probes.onPause([this] { switchRelay(); });
+
+  TickType_t wake = xTaskGetTickCount();
+  for (;;) {
+    Command command;
+    while (xQueueReceive(_commands, &command, 0) == pdTRUE) {
+      handle(command);
+    }
+    if (_probes.update(millis())) {
+      onReadings();
+    }
+    if (_heater.newPeriod()) {
+      _bath.choose_duty(seconds());
+    }
+    switchRelay();
+    vTaskDelayUntil(&wake, pdMS_TO_TICKS(5));
+  }
+}
+
+void ControlTask::switchRelay() {
+  _bath.heater_allowed(seconds()); // sets the power to 0 when a limit is reached
+  _heater.setDuty(_bath.duty());
+  _heater.update();
+}
+
+void ControlTask::handle(const Command &command) {
+  switch (command.type) {
+  case Command::run:
+    _bath.run(command.target_C);
+    break;
+  case Command::manual:
+    _bath.manual(command.limits, seconds());
+    break;
+  case Command::stop:
+    _bath.stop();
+    break;
+  case Command::resetFault:
+    _bath.reset_fault();
+    break;
+  }
+}
+
+void ControlTask::onReadings() {
+  if (_probes.waterProbeChanged()) {
+    _bath.water_probe_changed();
+    _waterC = NAN;
+  }
+  const double now = seconds();
+  const ProbeBus::Reading &water = _probes.reading(Role::water);
+  const ProbeBus::Reading &tote = _probes.reading(Role::tote);
+  const ProbeBus::Reading &room = _probes.reading(Role::room);
+  if (water.valid) {
+    _waterC = water.tempC;
+    _bath.on_reading(now - _probes.readingAgeMs() / 1000.0, now, water.tempC);
+  }
+
+  Status status;
+  status.mode = _bath.mode();
+  status.fault = _bath.fault();
+  status.waterValid = water.valid;
+  status.waterC = _waterC;
+  status.toteC = tote.valid ? tote.tempC : NAN;
+  status.roomC = room.valid ? room.tempC : NAN;
+  status.targetC = _bath.target_C();
+  status.duty = _bath.duty();
+  for (int i = 0; i < bath::BathControl::kTerms; ++i) {
+    status.terms[i] = _bath.term(i);
+  }
+  status.relayOn = _heater.isOn();
+  status.manualLeft_s = _bath.manual_time_left_s(now);
+
+  std::lock_guard<std::mutex> lock(_mutex);
+  status.count = _status.count + 1;
+  _status = status;
+}

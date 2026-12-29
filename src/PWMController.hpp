@@ -23,19 +23,15 @@ public:
     _window.start(millis());
   }
 
-  /** Set the requested heater power as a fraction in [0, 1]. */
+  /** True when a new period has begun: the moment to choose its power. */
+  bool newPeriod() { return _window.advance(millis()); }
+
+  /** Requested heater power as a fraction in [0, 1]. Takes effect at once. */
   void setDuty(float duty) { _window.set_duty(duty); }
-  float duty() const { return _window.duty(); }
   bool isOn() const { return _isOn; }
 
-  /** Call frequently from loop(). Non-blocking. */
+  /** Switch the relay as needed. Call often. */
   void update() { writeRelay(_window.on_at(millis())); }
-
-  /** Force the heater off immediately. */
-  void off() {
-    _window.set_duty(0.0f);
-    writeRelay(false);
-  }
 
 private:
   void writeRelay(bool on) {

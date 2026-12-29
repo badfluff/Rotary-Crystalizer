@@ -14,6 +14,7 @@ MESSAGE = {
     'temperature': 40.125, 'target': 45, 'heatingPower': 0.5,
     'pTerm': 0.2, 'dTerm': 0, 'iTerm': 0.3,
     'toteTemp': 25.5, 'roomTemp': None, 'relayOn': 1, 'sensorValid': 1,
+    'mode': 'manual',
 }
 
 
@@ -45,6 +46,7 @@ class LoggerTest(unittest.TestCase):
         self.assertEqual(row['T_room'], '')
         self.assertEqual(float(row['relay_on']), 1)
         self.assertEqual(float(row['sensor_valid']), 1)
+        self.assertEqual(row['control_mode'], 'manual')
 
     def test_old_database_gains_the_new_columns(self):
         old = sqlite3.connect(self.db)

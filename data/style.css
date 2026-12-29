@@ -182,6 +182,8 @@ button:active {
 }
 
 #setTarget,
+#startManual,
+#resetFault,
 #downloadAllLogs {
   background: rgba(100, 210, 255, 0.14);
   color: var(--text);
@@ -299,6 +301,34 @@ canvas {
   gap: 10px;
 }
 
+.mode-row,
+.fault-panel {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 14px;
+}
+
+.fault-panel[hidden] {
+  display: none;
+}
+
+.fault-panel {
+  border-color: var(--danger);
+}
+
+.fault-panel h2,
+.fault-panel p {
+  margin: 0 0 6px;
+}
+
+.manual-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr) auto;
+  gap: 14px;
+}
+
 .probes-panel {
   display: grid;
   gap: 16px;
@@ -337,6 +367,7 @@ canvas {
   .metrics-panel,
   .action-buttons,
   .input-row,
+  .manual-row,
   .bulk-actions,
   .log-row {
     grid-template-columns: 1fr;

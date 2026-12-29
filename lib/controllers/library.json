@@ -1,0 +1,7 @@
+{
+  "name": "controllers",
+  "version": "0.1.0",
+  "description": "Your own controllers, and the list of every controller in the firmware.",
+  "frameworks": "*",
+  "platforms": "*"
+}

@@ -46,6 +46,7 @@ CREATE TABLE IF NOT EXISTS readings (
   T_room REAL,
   relay_on INTEGER,
   sensor_valid INTEGER,
+  control_mode TEXT,
   FOREIGN KEY(session_id) REFERENCES sessions(id)
 );
 '''
@@ -59,6 +60,7 @@ READINGS_MIGRATIONS = (
     ('T_room', 'REAL'),
     ('relay_on', 'INTEGER'),
     ('sensor_valid', 'INTEGER'),
+    ('control_mode', 'TEXT'),
 )
 
 # Column in the database and the CSV -> name in the ESP32's message.
@@ -74,7 +76,9 @@ MESSAGE_KEYS = {
     'T_room': 'roomTemp',
     'relay_on': 'relayOn',
     'sensor_valid': 'sensorValid',
+    'control_mode': 'mode',
 }
+TEXT_COLUMNS = ('control_mode',)
 REQUIRED_COLUMNS = ('target', 'heating_power')
 
 
@@ -119,7 +123,7 @@ def parse_data_payload(payload):
 
 
 def parse_ws_payload(payload):
-    """One reading as {column: number or None}. Older firmware leaves the newer columns empty."""
+    """One reading as {column: value or None}. Older firmware leaves the newer columns empty."""
     import json
     try:
         data = json.loads(payload)
@@ -128,8 +132,8 @@ def parse_ws_payload(payload):
 
     try:
         reading = {
-            column: None if data.get(key) is None else float(data[key])
-            for column, key in MESSAGE_KEYS.items()
+            column: value if value is None or column in TEXT_COLUMNS else float(value)
+            for column, value in ((c, data.get(key)) for c, key in MESSAGE_KEYS.items())
         }
     except (AttributeError, TypeError, ValueError) as exc:
         raise ValueError(f'Invalid websocket payload structure: {exc}')
@@ -266,6 +270,8 @@ def describe(reading):
             f'tote={temp("T_tote")} room={temp("T_room")} power={reading["heating_power"]:.3f}')
     if None not in (reading['pterm'], reading['dterm'], reading['iterm']):
         text += f' P={reading["pterm"]:.3f} D={reading["dterm"]:.3f} I={reading["iterm"]:.3f}'
+    if reading['control_mode'] is not None:
+        text += f' {reading["control_mode"]}'
     if reading['sensor_valid'] == 0:
         text += ' WATER PROBE NOT ANSWERING (last good reading shown)'
     return text
@@ -550,8 +556,14 @@ def export_session(conn, session_id, output_path):
 def set_target(host, target):
     url = urljoin(host + '/', 'setTargetTemperature')
     payload = f'target={target}'
-    response = http_post(url, payload)
-    print(f'Set target temperature to {response}')
+    try:
+        http_post(url, payload)
+    except HTTPError as exc:
+        print(f'The ESP32 refused: {exc.read().decode("utf-8", errors="replace")}')
+    except URLError as exc:
+        print(f'Could not reach the ESP32: {exc.reason}')
+    else:
+        print(f'Set target temperature to {target}')
 
 
 def fetch_data(host):

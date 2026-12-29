@@ -7,6 +7,9 @@ const iTermElement = document.getElementById("iTerm");
 const toteElement = document.getElementById("toteTemp");
 const roomElement = document.getElementById("roomTemp");
 const relayElement = document.getElementById("relayState");
+const modeElement = document.getElementById("mode");
+const faultPanel = document.getElementById("faultPanel");
+const faultText = document.getElementById("faultText");
 const probeList = document.getElementById("probeList");
 const statusElement = document.getElementById("updateStatus");
 const setTargetButton = document.getElementById("setTarget");
@@ -24,12 +27,18 @@ let socket = null;
 let reconnectTimer = null;
 const WS_RECONNECT_MS = 5000;
 const PROBE_REFRESH_MS = 2000;
+const MODES = { idle: 'Off', running: 'Holding the target', manual: 'Manual', fault: 'Locked' };
+const FAULTS = {
+  too_hot: 'The water was hotter than 85 °C.',
+  not_warming: 'The heater ran at 50% or more for 10 minutes and the water warmed by less than 1 °C. Check that the water probe is in the water and the hot plate is on.',
+  bad_controller: 'The controller returned an invalid number.',
+};
 const PROBE_ROLES = { none: 'No role', water: 'Water', tote: 'Tote air', room: 'Room' };
 
 // One reading as the ESP32 sends it. These are also the names in the log and the CSV files.
 const LOG_FIELDS = [
   'temperature', 'target', 'heatingPower', 'pTerm', 'dTerm', 'iTerm',
-  'T_tote', 'T_room', 'relay_on', 'sensor_valid',
+  'T_tote', 'T_room', 'relay_on', 'sensor_valid', 'control_mode',
 ];
 
 const request = indexedDB.open("tempLoggerDB", 4);
@@ -220,6 +229,7 @@ function updateDisplay(reading) {
   targetElement.textContent = formatTemperature(reading.target);
   toteElement.textContent = formatTemperature(reading.T_tote);
   roomElement.textContent = formatTemperature(reading.T_room);
+  modeElement.textContent = MODES[reading.control_mode] ?? reading.control_mode;
   relayElement.textContent = reading.relay_on ? 'On' : 'Off';
   powerElement.textContent = `${Math.round(reading.heatingPower * 100)} %`;
   pTermElement.textContent = `${Math.round(reading.pTerm * 100)} %`;
@@ -242,6 +252,8 @@ function updateDisplay(reading) {
 function handleSocketMessage(event) {
   try {
     const message = JSON.parse(event.data);
+    faultPanel.hidden = message.fault === 'none';
+    faultText.textContent = FAULTS[message.fault] ?? '';
     updateDisplay({
       temperature: message.temperature,
       target: message.target,
@@ -253,7 +265,11 @@ function handleSocketMessage(event) {
       T_room: message.roomTemp,
       relay_on: message.relayOn,
       sensor_valid: message.sensorValid,
+      control_mode: message.mode,
     });
+    if (message.mode === 'manual') {
+      modeElement.textContent += `, ${Math.ceil(message.manualLeft / 60)} min left`;
+    }
   } catch (error) {
     console.error('Invalid websocket data', error);
   }
@@ -398,36 +414,23 @@ function connectWebSocket() {
   });
 }
 
-function sendTargetTemperature() {
-  const tempValue = document.getElementById('targetInput').value;
-  if (tempValue === "" || Number.isNaN(Number(tempValue))) {
-    alert('Please enter a valid target temperature.');
-    return;
-  }
-
-  fetch('/setTargetTemperature', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/x-www-form-urlencoded',
-    },
-    body: 'target=' + encodeURIComponent(tempValue),
-  })
-    .then((response) => {
+// Sends a command. The ESP32 answers with the reason if it refuses.
+function sendCommand(path, fields, done) {
+  fetch(path, { method: 'POST', body: new URLSearchParams(fields) })
+    .then(async (response) => {
+      const text = await response.text();
       if (!response.ok) {
-        throw new Error('Failed to set target temperature');
+        throw new Error(text);
       }
-      return response.text();
-    })
-    .then((data) => {
-      targetElement.textContent = `${parseFloat(data).toFixed(1)} °C`;
-      setStatus('Target updated', false);
+      setStatus(done, false);
     })
     .catch((error) => {
-      console.error('Error:', error);
-      setStatus('Failed to set target temperature', true);
-      alert('Failed to set target temperature.');
+      setStatus('Not done', true);
+      alert(error.message);
     });
 }
+
+const fieldValue = (id) => document.getElementById(id).value;
 
 function initChart() {
   const ctx = document.getElementById('tempChart').getContext('2d');
@@ -770,7 +773,22 @@ function downloadCSV(csvContent, filename) {
   document.body.removeChild(link);
 }
 
-setTargetButton.addEventListener('click', sendTargetTemperature);
+setTargetButton.addEventListener('click', () => {
+  sendCommand('/setTargetTemperature', { target: fieldValue('targetInput') }, 'Target updated');
+});
+document.getElementById('startManual').addEventListener('click', () => {
+  sendCommand('/manual', {
+    power: fieldValue('manualPower'),
+    maxTemp: fieldValue('manualMaxTemp'),
+    minutes: fieldValue('manualMinutes'),
+  }, 'Manual mode started');
+});
+document.getElementById('stopHeater').addEventListener('click', () => {
+  sendCommand('/stop', {}, 'Heater off');
+});
+document.getElementById('resetFault').addEventListener('click', () => {
+  sendCommand('/resetFault', {}, 'Fault reset');
+});
 loggingButton.addEventListener('click', () => {
   logging = !logging;
   if (logging) {
