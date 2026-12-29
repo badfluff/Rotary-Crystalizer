@@ -4,6 +4,10 @@ const powerElement = document.getElementById("heatingPower");
 const pTermElement = document.getElementById("pTerm");
 const dTermElement = document.getElementById("dTerm");
 const iTermElement = document.getElementById("iTerm");
+const toteElement = document.getElementById("toteTemp");
+const roomElement = document.getElementById("roomTemp");
+const relayElement = document.getElementById("relayState");
+const probeList = document.getElementById("probeList");
 const statusElement = document.getElementById("updateStatus");
 const setTargetButton = document.getElementById("setTarget");
 const loggingButton = document.getElementById("beginLogging");
@@ -19,6 +23,14 @@ const maxChartPoints = 60;
 let socket = null;
 let reconnectTimer = null;
 const WS_RECONNECT_MS = 5000;
+const PROBE_REFRESH_MS = 2000;
+const PROBE_ROLES = { none: 'No role', water: 'Water', tote: 'Tote air', room: 'Room' };
+
+// One reading as the ESP32 sends it. These are also the names in the log and the CSV files.
+const LOG_FIELDS = [
+  'temperature', 'target', 'heatingPower', 'pTerm', 'dTerm', 'iTerm',
+  'T_tote', 'T_room', 'relay_on', 'sensor_valid',
+];
 
 const request = indexedDB.open("tempLoggerDB", 4);
 request.onupgradeneeded = (event) => {
@@ -161,7 +173,7 @@ function closeCurrentLogSession() {
   };
 }
 
-function logTemperature(db, temperature, target, heatingPower, pTerm, dTerm, iTerm) {
+function logReading(reading) {
   if (!db || currentLogSessionId === null) {
     return;
   }
@@ -170,12 +182,7 @@ function logTemperature(db, temperature, target, heatingPower, pTerm, dTerm, iTe
   const objectStore = transaction.objectStore("temperatureLogs");
   const data = {
     timestamp: new Date().toISOString(),
-    temperature,
-    target,
-    heatingPower,
-    pTerm,
-    dTerm,
-    iTerm,
+    ...reading,
     logId: currentLogSessionId,
   };
 
@@ -204,36 +211,152 @@ function addChartPoint(label, value) {
   tempChart.update("none");
 }
 
-function updateDisplay(currentTemp, targetTemp, heatingPower, pTerm, dTerm, iTerm) {
-  temperatureElement.textContent = `${currentTemp.toFixed(1)} °C`;
-  targetElement.textContent = `${targetTemp.toFixed(1)} °C`;
-  powerElement.textContent = `${Math.round(heatingPower * 100)} %`;
-  pTermElement.textContent = `${Math.round(pTerm * 100)} %`;
-  dTermElement.textContent = `${Math.round(dTerm * 100)} %`;
-  iTermElement.textContent = `${Math.round(iTerm * 100)} %`;
+function formatTemperature(value) {
+  return value === null || value === undefined ? '–' : `${value.toFixed(1)} °C`;
+}
 
-  setStatus(currentLogSessionId ? `Logging: ${formatTime(new Date())}` : "Live data streaming", false);
-  addChartPoint(formatTime(new Date()), currentTemp);
+function updateDisplay(reading) {
+  temperatureElement.textContent = formatTemperature(reading.temperature);
+  targetElement.textContent = formatTemperature(reading.target);
+  toteElement.textContent = formatTemperature(reading.T_tote);
+  roomElement.textContent = formatTemperature(reading.T_room);
+  relayElement.textContent = reading.relay_on ? 'On' : 'Off';
+  powerElement.textContent = `${Math.round(reading.heatingPower * 100)} %`;
+  pTermElement.textContent = `${Math.round(reading.pTerm * 100)} %`;
+  dTermElement.textContent = `${Math.round(reading.dTerm * 100)} %`;
+  iTermElement.textContent = `${Math.round(reading.iTerm * 100)} %`;
 
-  if (logging) {
-    logTemperature(db, currentTemp, targetTemp, heatingPower, pTerm, dTerm, iTerm);
+  // sensor_valid is 0 when the water probe didn't answer. The temperature is then the last good one.
+  if (!reading.sensor_valid) {
+    setStatus('No water reading. Check the sensors', true);
+  } else {
+    setStatus(currentLogSessionId ? `Logging: ${formatTime(new Date())}` : 'Live data streaming', false);
+    addChartPoint(formatTime(new Date()), reading.temperature);
+  }
+
+  if (logging && reading.temperature !== null) {
+    logReading(reading);
   }
 }
 
 function handleSocketMessage(event) {
   try {
     const message = JSON.parse(event.data);
-    updateDisplay(
-      message.temperature,
-      message.target,
-      message.heatingPower,
-      message.pTerm ?? 0,
-      message.dTerm ?? 0,
-      message.iTerm ?? 0,
-    );
+    updateDisplay({
+      temperature: message.temperature,
+      target: message.target,
+      heatingPower: message.heatingPower,
+      pTerm: message.pTerm,
+      dTerm: message.dTerm,
+      iTerm: message.iTerm,
+      T_tote: message.toteTemp,
+      T_room: message.roomTemp,
+      relay_on: message.relayOn,
+      sensor_valid: message.sensorValid,
+    });
   } catch (error) {
     console.error('Invalid websocket data', error);
   }
+}
+
+// --- Sensors ---
+
+const probeRows = new Map(); // address -> the elements of its row
+
+function createProbeRow(probe) {
+  const row = document.createElement('div');
+  row.className = 'log-row';
+
+  const info = document.createElement('div');
+  info.className = 'log-info';
+  const reading = document.createElement('div');
+  reading.className = 'log-name';
+  const address = document.createElement('div');
+  address.className = 'log-meta';
+  address.textContent = probe.address;
+  info.append(reading, address);
+
+  const controls = document.createElement('div');
+  controls.className = 'probe-controls';
+  const role = document.createElement('select');
+  role.setAttribute('aria-label', 'Role');
+  Object.entries(PROBE_ROLES).forEach(([value, label]) => role.add(new Option(label, value)));
+  role.value = probe.role ?? 'none';
+  const offset = document.createElement('input');
+  offset.type = 'number';
+  offset.step = '0.01';
+  offset.min = '-5';
+  offset.max = '5';
+  offset.value = probe.offset;
+  offset.setAttribute('aria-label', 'Offset in °C');
+  const save = document.createElement('button');
+  save.textContent = 'Save';
+  save.addEventListener('click', () => saveProbe(probe.address, role, offset));
+  controls.append(role, offset, save);
+
+  row.append(info, controls);
+  return { row, reading, role, offset };
+}
+
+function renderProbes(probes) {
+  probes.forEach((probe) => {
+    if (!probeRows.has(probe.address)) {
+      const created = createProbeRow(probe);
+      probeRows.set(probe.address, created);
+      probeList.appendChild(created.row);
+    }
+    // Only the reading is refreshed, so nothing changes under your hands while you edit.
+    const row = probeRows.get(probe.address);
+    row.reading.textContent = probe.raw === null ? 'Not answering' : `${probe.raw.toFixed(2)} °C`;
+  });
+
+  const listed = new Set(probes.map((probe) => probe.address));
+  probeRows.forEach((elements, address) => {
+    if (!listed.has(address)) {
+      elements.row.remove();
+      probeRows.delete(address);
+    }
+  });
+}
+
+function loadProbes() {
+  return fetch('/probes')
+    .then((response) => response.json())
+    .then((data) => {
+      renderProbes(data.probes);
+      return data.probes;
+    })
+    .catch((error) => console.error('Failed to load the sensors', error));
+}
+
+function saveProbe(address, role, offset) {
+  const offsetValue = Number(offset.value);
+  if (offset.value === '' || Math.abs(offsetValue) > 5) {
+    alert('The offset must be between -5 and 5 °C.');
+    return;
+  }
+  fetch('/probes', {
+    method: 'POST',
+    body: new URLSearchParams({ address, role: role.value, offset: offsetValue }),
+  })
+    .then((response) => {
+      if (!response.ok) {
+        throw new Error('The ESP32 refused the change');
+      }
+      return loadProbes();
+    })
+    .then((probes) => {
+      // Another probe may have lost its role to this one.
+      (probes ?? []).forEach((probe) => {
+        const row = probeRows.get(probe.address);
+        row.role.value = probe.role ?? 'none';
+        row.offset.value = probe.offset;
+      });
+    })
+    .catch((error) => {
+      console.error('Failed to save the sensor', error);
+      alert('Failed to save the sensor.');
+    });
 }
 
 function scheduleReconnect() {
@@ -503,10 +626,10 @@ function downloadSessionCsv(sessionId, sessionName) {
         return;
       }
 
-      const headers = ['id', 'timestamp', 'temperature', 'target', 'heatingPower', 'pTerm', 'dTerm', 'iTerm'];
+      const headers = ['id', 'timestamp', ...LOG_FIELDS];
       const csvRows = [headers.join(',')];
       logs.forEach((log) => {
-        const row = [log.id, log.timestamp, log.temperature, log.target, log.heatingPower, log.pTerm, log.dTerm, log.iTerm];
+        const row = [log.id, log.timestamp, ...LOG_FIELDS.map((field) => log[field])];
         csvRows.push(row.join(','));
       });
 
@@ -533,7 +656,7 @@ function downloadAllSessions() {
       Promise.all(downloadPromises)
         .then((items) => {
           const rows = [];
-          rows.push('sessionName,createdAt,endedAt,logId,timestamp,temperature,target,heatingPower,pTerm,dTerm,iTerm');
+          rows.push(['sessionName', 'createdAt', 'endedAt', 'logId', 'timestamp', ...LOG_FIELDS].join(','));
 
           items.forEach(({ session, logs }) => {
             logs.forEach((log) => {
@@ -543,12 +666,7 @@ function downloadAllSessions() {
                 session.endedAt || '',
                 log.id,
                 log.timestamp,
-                log.temperature,
-                log.target,
-                log.heatingPower,
-                log.pTerm,
-                log.dTerm,
-                log.iTerm,
+                ...LOG_FIELDS.map((field) => log[field]),
               ];
               rows.push(row.join(','));
             });
@@ -672,4 +790,6 @@ document.addEventListener('DOMContentLoaded', () => {
   initChart();
   connectWebSocket();
   loadSessions();
+  loadProbes();
+  setInterval(loadProbes, PROBE_REFRESH_MS);
 });

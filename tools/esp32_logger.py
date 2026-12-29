@@ -42,6 +42,10 @@ CREATE TABLE IF NOT EXISTS readings (
   pterm REAL,
   dterm REAL,
   iterm REAL,
+  T_tote REAL,
+  T_room REAL,
+  relay_on INTEGER,
+  sensor_valid INTEGER,
   FOREIGN KEY(session_id) REFERENCES sessions(id)
 );
 '''
@@ -51,7 +55,27 @@ READINGS_MIGRATIONS = (
     ('pterm', 'REAL'),
     ('dterm', 'REAL'),
     ('iterm', 'REAL'),
+    ('T_tote', 'REAL'),
+    ('T_room', 'REAL'),
+    ('relay_on', 'INTEGER'),
+    ('sensor_valid', 'INTEGER'),
 )
+
+# Column in the database and the CSV -> name in the ESP32's message.
+# T_tote, T_room and relay_on are the names the simulator reads.
+MESSAGE_KEYS = {
+    'temperature': 'temperature',
+    'target': 'target',
+    'heating_power': 'heatingPower',
+    'pterm': 'pTerm',
+    'dterm': 'dTerm',
+    'iterm': 'iTerm',
+    'T_tote': 'toteTemp',
+    'T_room': 'roomTemp',
+    'relay_on': 'relayOn',
+    'sensor_valid': 'sensorValid',
+}
+REQUIRED_COLUMNS = ('target', 'heating_power')
 
 
 def normalize_host(host):
@@ -95,6 +119,7 @@ def parse_data_payload(payload):
 
 
 def parse_ws_payload(payload):
+    """One reading as {column: number or None}. Older firmware leaves the newer columns empty."""
     import json
     try:
         data = json.loads(payload)
@@ -102,21 +127,16 @@ def parse_ws_payload(payload):
         raise ValueError(f'Invalid websocket JSON payload: {exc}')
 
     try:
-        temperature = float(data['temperature'])
-        target = float(data['target'])
-        heating_power = float(data['heatingPower'])
-    except (KeyError, TypeError, ValueError) as exc:
+        reading = {
+            column: None if data.get(key) is None else float(data[key])
+            for column, key in MESSAGE_KEYS.items()
+        }
+    except (AttributeError, TypeError, ValueError) as exc:
         raise ValueError(f'Invalid websocket payload structure: {exc}')
-
-    def _optional(key):
-        value = data.get(key)
-        return float(value) if value is not None else None
-
-    pterm = _optional('pTerm')
-    dterm = _optional('dTerm')
-    iterm = _optional('iTerm')
-
-    return temperature, target, heating_power, pterm, dterm, iterm
+    missing = [column for column in REQUIRED_COLUMNS if reading[column] is None]
+    if missing:
+        raise ValueError(f'Missing in websocket payload: {missing}')
+    return reading
 
 
 def make_ws_url(host):
@@ -237,6 +257,20 @@ class WebSocketClient:
             pass
 
 
+def describe(reading):
+    def temp(column):
+        value = reading[column]
+        return '---' if value is None else f'{value:.2f}°C'
+
+    text = (f'[{datetime.now().isoformat()}] T={temp("temperature")} target={temp("target")} '
+            f'tote={temp("T_tote")} room={temp("T_room")} power={reading["heating_power"]:.3f}')
+    if None not in (reading['pterm'], reading['dterm'], reading['iterm']):
+        text += f' P={reading["pterm"]:.3f} D={reading["dterm"]:.3f} I={reading["iterm"]:.3f}'
+    if reading['sensor_valid'] == 0:
+        text += ' WATER PROBE NOT ANSWERING (last good reading shown)'
+    return text
+
+
 def make_session_name():
     now = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
     return f'ESP32 log {now}'
@@ -267,13 +301,13 @@ class Recorder:
             self.conn.commit()
             return cursor.lastrowid
 
-    def _log_reading(self, temperature, target, heating_power, pterm=None, dterm=None, iterm=None):
-        timestamp = datetime.now().isoformat()
+    def _log_reading(self, reading):
+        columns = ', '.join(reading)
+        marks = ', '.join('?' * len(reading))
         with self.lock:
             self.conn.execute(
-                'INSERT INTO readings (session_id, timestamp, temperature, target, heating_power, pterm, dterm, iterm) '
-                'VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-                (self.session_id, timestamp, temperature, target, heating_power, pterm, dterm, iterm),
+                f'INSERT INTO readings (session_id, timestamp, {columns}) VALUES (?, ?, {marks})',
+                (self.session_id, datetime.now().isoformat(), *reading.values()),
             )
             self.conn.commit()
 
@@ -318,13 +352,13 @@ class Recorder:
                         message = ws.recv()
                         if message is None:
                             continue
-                        temperature, target, heating_power, pterm, dterm, iterm = parse_ws_payload(message)
-                        self._log_reading(temperature, target, heating_power, pterm, dterm, iterm)
+                        reading = parse_ws_payload(message)
+                        if reading['temperature'] is None:
+                            print('No water reading yet. Give a probe the water role on the web page.')
+                            continue
+                        self._log_reading(reading)
                         if self.verbose:
-                            extra = ''
-                            if pterm is not None and dterm is not None and iterm is not None:
-                                extra = f' P={pterm:.3f} D={dterm:.3f} I={iterm:.3f}'
-                            print(f'[{datetime.now().isoformat()}] T={temperature:.2f}°C target={target:.2f}°C power={heating_power:.3f}{extra}')
+                            print(describe(reading))
                     except socket.timeout:
                         continue
                     except ValueError as exc:
@@ -492,7 +526,7 @@ def export_session(conn, session_id, output_path):
         print(f'No session found with id {session_id}.')
         return
     cursor = conn.execute(
-        'SELECT id, timestamp, temperature, target, heating_power, pterm, dterm, iterm FROM readings '
+        f'SELECT id, session_id, timestamp, {", ".join(MESSAGE_KEYS)} FROM readings '
         'WHERE session_id = ? ORDER BY timestamp ASC',
         (session_id,)
     )
@@ -500,18 +534,16 @@ def export_session(conn, session_id, output_path):
     if not rows:
         print(f'Session {session_id} has no readings.')
         return
-    header = ['id', 'session_id', 'timestamp', 'temperature', 'target', 'heating_power', 'pterm', 'dterm', 'iterm']
+    header = ['id', 'session_id', 'timestamp', *MESSAGE_KEYS]
     if output_path == '-':
         writer = csv.writer(sys.stdout)
         writer.writerow(header)
-        for row in rows:
-            writer.writerow([row[0], session_id, row[1], row[2], row[3], row[4], row[5], row[6], row[7]])
+        writer.writerows(rows)
     else:
         with open(output_path, 'w', newline='') as csvfile:
             writer = csv.writer(csvfile)
             writer.writerow(header)
-            for row in rows:
-                writer.writerow([row[0], session_id, row[1], row[2], row[3], row[4], row[5], row[6], row[7]])
+            writer.writerows(rows)
         print(f'Exported session {session_id} to {output_path}')
 
 

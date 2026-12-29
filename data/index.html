@@ -19,8 +19,8 @@
         <main>
             <section class="panel metrics-panel">
                 <div class="metric-card">
-                    <span class="metric-label">Current Temperature</span>
-                    <span class="metric-value" id="temperature">0.0 °C</span>
+                    <span class="metric-label">Water Temperature</span>
+                    <span class="metric-value" id="temperature">–</span>
                 </div>
                 <div class="metric-card">
                     <span class="metric-label">Target Temperature</span>
@@ -29,6 +29,18 @@
                 <div class="metric-card">
                     <span class="metric-label">Heating Power</span>
                     <span class="metric-value" id="heatingPower">0%</span>
+                </div>
+                <div class="metric-card">
+                    <span class="metric-label">Tote Air</span>
+                    <span class="metric-value" id="toteTemp">–</span>
+                </div>
+                <div class="metric-card">
+                    <span class="metric-label">Room</span>
+                    <span class="metric-value" id="roomTemp">–</span>
+                </div>
+                <div class="metric-card">
+                    <span class="metric-label">Relay</span>
+                    <span class="metric-value" id="relayState">–</span>
                 </div>
                 <div class="metric-card">
                     <span class="metric-label">P Term</span>
@@ -67,6 +79,14 @@
                 <div class="chart-actions">
                     <button id="beginLogging">Begin Logging</button>
                 </div>
+            </section>
+
+            <section class="panel probes-panel">
+                <div>
+                    <h2>Sensors</h2>
+                    <p class="chart-subtitle">Warm one probe in your hand to see which one it is, then give it a role. The offset is added to its reading. Choosing a different water probe sets the target to 0.</p>
+                </div>
+                <div id="probeList" class="log-list"></div>
             </section>
 
             <section class="panel logs-panel">

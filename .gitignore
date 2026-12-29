@@ -6,3 +6,4 @@
 analyze/
 src/Secrets.hpp
 tools/esp32_data.db
+__pycache__/
