@@ -1,0 +1,7 @@
+{
+  "name": "bathcore",
+  "version": "0.1.0",
+  "description": "The parts of the bath firmware that decide something. Plain C++17 without Arduino, so they can be tested on a PC.",
+  "frameworks": "*",
+  "platforms": "*"
+}

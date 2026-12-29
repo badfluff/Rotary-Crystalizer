@@ -241,9 +241,10 @@ void runControlStep(unsigned long now, float tempC) {
 // ===========================================================================
 
 void setup() {
+  heater.begin(); // first, so the relay is off as early as possible
+  debugLED.begin();
   Serial.begin(115200);
 
-  heater.off();
   controller.setTarget(DEFAULT_TARGET_C);
   g_targetTempC = DEFAULT_TARGET_C;
 
