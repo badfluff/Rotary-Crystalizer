@@ -62,6 +62,7 @@ void ControlTask::loop() {
 }
 
 void ControlTask::switchRelay() {
+  _bath.set_plate_power(_platePower());
   _bath.heater_allowed(seconds()); // sets the power to 0 when a limit is reached
   _heater.setDuty(_bath.duty());
   _heater.update();

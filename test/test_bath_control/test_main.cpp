@@ -215,6 +215,27 @@ static void test_lost_water_probe_stops_the_heater_and_it_resumes() {
     TEST_ASSERT_DOUBLE_WITHIN(0.001, 0.4, g_reset_duty);  // goes on with the power that held it
 }
 
+static void test_a_plug_that_is_off_is_not_a_fault() {
+    g_answer = 0.8;
+    Rig rig;
+    rig.water_C = 49.5;
+    rig.run(50);
+    for (int i = 0; i < 300; ++i) {
+        rig.water_C += 0.002;
+        rig.second();
+    }
+    rig.bath.set_plate_power(false);
+    rig.bath.heater_allowed(rig.t);
+    expect(rig, Mode::running, 0);
+    rig.seconds(3600);  // no warming for an hour
+    expect(rig, Mode::running, 0);
+    g_reset_duty = -1;
+    rig.bath.set_plate_power(true);
+    rig.seconds(4);
+    expect(rig, Mode::running, 0.8);
+    TEST_ASSERT_DOUBLE_WITHIN(0.02, 0.8, g_reset_duty);
+}
+
 static void test_no_heat_before_the_first_reading() {
     g_answer = 1;
     BathControl bath(2);
@@ -376,6 +397,7 @@ int main() {
     RUN_TEST(test_manual_temperature_limit);
     RUN_TEST(test_manual_needs_all_three_limits);
     RUN_TEST(test_lost_water_probe_stops_the_heater_and_it_resumes);
+    RUN_TEST(test_a_plug_that_is_off_is_not_a_fault);
     RUN_TEST(test_no_heat_before_the_first_reading);
     RUN_TEST(test_too_hot_locks_until_reset);
     RUN_TEST(test_not_warming_locks);

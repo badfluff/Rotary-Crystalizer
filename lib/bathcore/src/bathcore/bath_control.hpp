@@ -129,16 +129,15 @@ public:
     // --- What happens all the time ---
 
     void on_reading(double t_sample_s, double t_ready_s, double water_C) {
-        const bool was_lost = safety_.water_lost(t_ready_s);
         const Fault fault = safety_.on_water(t_ready_s, water_C, duty_);
         water_C_ = water_C;
         if (fault != Fault::none) {
             lock(fault);
             return;
         }
-        if (mode_ == Mode::running && was_lost) {
-            // The controller saw nothing for a while. If the bath was steady, go on with the power
-            // that held it; otherwise start fresh.
+        if (mode_ == Mode::running && interrupted_ && plate_has_power_) {
+            // The controller couldn't heat for a while. If the bath was steady, go on with the
+            // power that held it; otherwise start fresh.
             const double error = target_C(t_ready_s) - water_C;
             start_controller(error > -1 && error < 1 ? steady_duty_ : 0);
         }
@@ -153,12 +152,18 @@ public:
     // May the heater be on right now? When this turns false, switch off at once.
     bool heater_allowed(double t_s) {
         if (mode_ == Mode::manual && t_s - manual_start_s_ >= manual_.time_s) enter(Mode::idle);
-        if (mode_ == Mode::idle || mode_ == Mode::fault || safety_.water_lost(t_s)) {
+        const bool interrupted = safety_.water_lost(t_s) || !plate_has_power_;
+        if (interrupted) interrupted_ = true;
+        if (mode_ == Mode::idle || mode_ == Mode::fault || interrupted) {
             duty_ = 0;
             return false;
         }
         return true;
     }
+
+    // False while the hot plate itself has no power, because its smart plug is off. The controller
+    // waits meanwhile, and it isn't a fault that the water doesn't warm.
+    void set_plate_power(bool on) { plate_has_power_ = on; }
 
     // The power for the heater period that starts now, from 0 to 1.
     double choose_duty(double t_s) {
@@ -213,6 +218,7 @@ private:
         for (double& term : terms_) term = 0;
         n_readings_ = 0;
         has_decided_ = false;
+        interrupted_ = false;
     }
 
     double ask_controller(double t_s) {
@@ -264,6 +270,8 @@ private:
     bathsim::Reading readings_[kMaxReadings]{};
     int n_readings_ = 0;
     bool has_decided_ = false;  // since the controller was started
+    bool interrupted_ = false;  // the heater had to be off since then
+    bool plate_has_power_ = true;
     double steady_duty_ = 0;
     double terms_[kTerms]{};
 };

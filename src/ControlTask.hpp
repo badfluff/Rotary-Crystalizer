@@ -47,6 +47,9 @@ public:
   /** Called in the control task after every reading, so it must be quick. Set it before begin(). */
   void onStatus(std::function<void(const Status &)> work) { _onStatus = work; }
 
+  /** Says whether the hot plate has power. Called very often. Set it before begin(). */
+  void platePower(std::function<bool()> powered) { _platePower = powered; }
+
   /** Heater off, then start the task. Call first in setup(). */
   void begin();
 
@@ -72,6 +75,7 @@ private:
   QueueHandle_t _commands = nullptr;
   float _waterC = NAN;
   std::function<void(const Status &)> _onStatus = [](const Status &) {};
+  std::function<bool()> _platePower = [] { return true; };
 
   std::mutex _mutex; // guards these two
   Status _status;

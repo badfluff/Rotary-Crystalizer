@@ -137,6 +137,7 @@ main {
 }
 
 select,
+input[type="text"],
 input[type="password"],
 input[type="number"] {
   width: 100%;
@@ -173,7 +174,8 @@ button:active {
 
 #setTarget,
 #startManual,
-#resetFault {
+#resetFault,
+#savePlug {
   background: rgba(100, 210, 255, 0.14);
   color: var(--text);
 }

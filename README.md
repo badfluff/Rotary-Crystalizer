@@ -24,6 +24,7 @@ The project contains the firmware, the ESP32's own web page, and a tool that sav
   - `WebApi.hpp/.cpp` - the page and the addresses under `/api`
   - `RestartLog.hpp/.cpp` - remembers why the board restarted
   - `LogStore.hpp/.cpp` - keeps every reading in the flash
+  - `SmartPlug.hpp/.cpp` - keeps the hot plate's smart plug on, or cuts it
   - `WiFiLink.hpp/.cpp` - connects to the Wi-Fi without waiting for it, and answers at `bath.local`
   - `ProbeBus.hpp/.cpp` - reads all probes once per second, keeps their roles and offsets
   - `Secrets.hpp` - excluded credentials and network secrets
@@ -92,9 +93,17 @@ If the water probe gives no good reading for 10 seconds, the heater goes off unt
 
 A locked heater stays off until you press Reset on the page. Targets must be between 0 and 80 °C. A restart also ends the run, with the heater off.
 
+## The smart plug
+
+A solid-state relay can fail stuck on, and then the firmware can't stop the heater. So plug the hot plate into a smart plug, and enter the plug's address on the page. It must be a Shelly of generation 2 or later, such as the Plug US Gen4, on the same Wi-Fi. In the Shelly app, set its state after a power cut to off, and don't give it a password.
+
+Once a minute the ESP32 tells the plug to stay on for 15 more minutes. If the ESP32 or the Wi-Fi dies, or the water probe stops answering, the plug switches off by itself. If the heater gets locked, the ESP32 switches the plug off within a few seconds. While the plug is off, the heater waits and a run goes on afterwards.
+
+Everything that depends on the brand is in `carryOut` in `src/SmartPlug.cpp`.
+
 ## Without Wi-Fi, and after a restart
 
-The bath doesn't need Wi-Fi: it starts, keeps its temperature and watches its limits without it. The blue light blinks fast while there is no connection, and the ESP32 keeps trying.
+Without a smart plug, the bath doesn't need Wi-Fi: it starts, keeps its temperature and watches its limits without it. The blue light blinks fast while there is no connection, and the ESP32 keeps trying.
 
 The ESP32 panel on the page lists the last 10 restarts with their reason, how long the board had been running and its lowest free memory. After a crash these are exact to the second. After a power cut they come from a note that is saved every 10 minutes. The chip can't tell a power cut from the reset button or an upload.
 
@@ -140,6 +149,7 @@ Times from before the clock was set over the internet are worked out afterwards;
 | `POST /api/run/settings` | `{"Kp": 0.12}`, for the run that is going on |
 | `POST /api/manual` | `{"power": 0.5, "max_temperature": 60, "minutes": 30}` |
 | `POST /api/stop`, `POST /api/fault/reset` | Heater off, and unlock the heater after a fault |
+| `POST /api/plug` | `{"address": "192.168.1.50"}`, or an empty address for no plug |
 | `POST /api/probes` | `{"address": "28...", "role": "water", "offset": 0.1}` |
 
 Every POST needs the password in the header `X-Password`, with special characters written as `%xx`. If the ESP32 refuses something, the answer says why.
