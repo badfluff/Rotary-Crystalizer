@@ -1,7 +1,6 @@
 #include "RestartLog.hpp"
 
 #include <Preferences.h>
-#include <WiFi.h>
 #include <esp_system.h>
 #include <esp_timer.h>
 #include <time.h>
@@ -93,16 +92,12 @@ void RestartLog::update() {
 }
 
 String RestartLog::json() const {
-  String out = String("{\"uptime\":") + uptimeSeconds() + ",\"starts\":" + _history.total() +
-               ",\"freeMemory\":" + esp_get_free_heap_size() +
-               ",\"lowestMemory\":" + esp_get_minimum_free_heap_size() +
-               ",\"wifiSignal\":" + WiFi.RSSI() + ",\"saveInterval\":" + SAVE_EVERY_S +
-               ",\"restarts\":[";
+  String out = String("{\"save_interval_s\":") + SAVE_EVERY_S + ",\"restarts\":[";
   for (int i = 0; i < _history.count(); ++i) {
     const bath::Restart &r = _history.newest(i);
     out += String(i ? "," : "") + "{\"reason\":\"" + reasonName(r.reason) +
-           "\",\"ranFor\":" + r.before.uptime_s + ",\"exact\":" + (r.exact ? "true" : "false") +
-           ",\"lowestMemory\":" + r.before.lowest_memory + ",\"lastSeen\":" + r.before.clock + "}";
+           "\",\"ran_for_s\":" + r.before.uptime_s + ",\"exact\":" + (r.exact ? "true" : "false") +
+           ",\"lowest_memory\":" + r.before.lowest_memory + ",\"last_seen\":" + r.before.clock + "}";
   }
   return out + "]}";
 }

@@ -54,6 +54,8 @@ public:
 
   Status status();
 
+  const bathsim::ControllerApi &controller() const { return _controller; }
+
 private:
   static constexpr uint32_t PERIOD_MS = 2000; // the heater's on/off period
 
@@ -62,6 +64,7 @@ private:
   void onReadings();
   void switchRelay();
 
+  const bathsim::ControllerApi &_controller;
   ProbeBus &_probes;
   SlowPWM _heater;
   bath::BathControl _bath;

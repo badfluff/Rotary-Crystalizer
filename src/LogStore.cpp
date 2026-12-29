@@ -66,6 +66,8 @@ void LogStore::begin(const RestartLog &restarts) {
                           this, 1, nullptr, 1);
 }
 
+void LogStore::collected() { _collectedAt_s = uptimeSeconds(); }
+
 void LogStore::add(const ControlTask::Status &s) {
   if (!_queue) {
     return;
@@ -86,6 +88,7 @@ void LogStore::add(const ControlTask::Status &s) {
     data.terms[i] = bath::to_int16(s.terms[i], 1000);
   }
   item.entry.set(data);
+  item.keep = _pace.keep(static_cast<int32_t>(item.uptime_s - _collectedAt_s), s.mode, s.fault, s.waterValid, s.targetC);
   for (int i = 0; i < bath::kRoles; ++i) {
     item.offsets[i] = bath::to_int16(s.offsetsC[i], 256);
   }
@@ -147,5 +150,7 @@ void LogStore::write(const Item &item) {
     offsets.set(bath::OffsetsData{_offsets[0], _offsets[1], _offsets[2]});
     write(offsets);
   }
-  write(entry);
+  if (item.keep) {
+    write(entry);
+  }
 }

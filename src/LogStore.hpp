@@ -2,6 +2,7 @@
 
 #include <Arduino.h>
 #include <bathcore/flash_log.hpp>
+#include <bathcore/log_pace.hpp>
 #include <esp_partition.h>
 
 #include <atomic>
@@ -31,6 +32,9 @@ public:
   uint32_t oldest() const { return _log.oldest(_newest); }
   bool read(uint32_t number, bath::LogEntry &entry) { return _log.read(number, entry); }
 
+  /** Someone fetches the log. Without this, logging slows down after 3 hours. */
+  void collected();
+
   /** A random name that changes when the log starts again at number 1. */
   const char *name() const { return _name; }
 
@@ -49,6 +53,7 @@ private:
     bath::LogEntry entry;
     int16_t offsets[bath::kRoles];
     uint32_t uptime_s;
+    bool keep;
   };
 
   void loop();
@@ -64,6 +69,9 @@ private:
   char _name[9] = "";
   std::atomic<bool> _ready{false};
   std::atomic<uint32_t> _newest{0};
+  std::atomic<uint32_t> _collectedAt_s{0};
+
+  bath::LogPace _pace; // used by the control task only
 
   // Used by the log task only.
   bool _clockLogged = false;
