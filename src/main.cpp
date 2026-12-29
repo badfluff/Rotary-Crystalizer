@@ -24,10 +24,10 @@ static const bool RELAY_ACTIVE_HIGH = true;
 
 // --- PID settings, in the order that firmware_pid.cpp lists them ---
 static const double PID_SETTINGS[] = {
-    0.05,   // Kp: power per °C of error
-    0.0003, // Ki: how fast to learn the power that holds the bath, per °C and second
-    15.0,   // Kd while the water warms: a strong brake against overshoot
-    5.0,    // Kd while it cools: a gentle push, because it cools slowly on its own
+    0.1,    // Kp: power per °C of error
+    0.0001, // Ki: how fast to learn the power that holds the bath, per °C and second
+    30.0,   // Kd while the water warms: a strong brake against overshoot
+    10.0,   // Kd while it cools: a gentle push, because it cools slowly on its own
     30.0,   // seconds of history for the slope
     3.0,    // the integral only learns within this many °C of the target
 };

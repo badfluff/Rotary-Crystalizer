@@ -122,12 +122,11 @@ Once running, use commands such as `start`, `stop`, `list`, and `export`. `set-t
 
 The PID controller is tuned for a hot-plate/water system with a relatively slow thermal response. Important design decisions include:
 
-- `Kp` is sized so the P term drops below the steady-state hold power before the setpoint is reached.
+- `Kp` times the integral band (0.1 × 3 °C = 30%) must be more than the power that holds the target. In the simulator 80 °C needs up to 29%. With a smaller `Kp` the water stops warming before the integral starts, and stays about 3 °C too cold.
 - `Ki` only integrates inside a band around the setpoint to avoid windup during warm-up.
 - The two `Kd` values are separate to reflect the asymmetry between heating and cooling.
 - The derivative term is estimated over a rolling 30-second window.
-
-- **Known limit:** with these settings the simulator predicts that targets of 60 °C and above are missed by about 3 °C. The integral only learns within 3 °C, and at that distance `Kp` gives less power than the bath needs.
+- These settings come from the simulator, where they reach 35, 60 and 80 °C with at most 0.6 °C overshoot. They haven't been tried on the real bath yet.
 
 ## Notes
 
