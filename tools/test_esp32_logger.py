@@ -7,6 +7,8 @@ import os
 import sqlite3
 import tempfile
 import unittest
+from unittest import mock
+from urllib.error import HTTPError
 
 import esp32_logger as logger
 
@@ -34,6 +36,25 @@ class LoggerTest(unittest.TestCase):
         with contextlib.redirect_stdout(out):
             logger.export_session(conn, session_id, '-')
         return list(csv.DictReader(io.StringIO(out.getvalue())))
+
+    def test_set_target_sends_the_password(self):
+        with mock.patch.dict(os.environ, {'BATH_PASSWORD': 'grün & 50%'}), \
+                mock.patch.object(logger, 'urlopen') as urlopen, \
+                contextlib.redirect_stdout(io.StringIO()):
+            logger.set_target('http://test', 45.0)
+        request = urlopen.call_args.args[0]
+        self.assertEqual(request.get_header('X-password'), 'gr%C3%BCn%20%26%2050%25')
+        self.assertEqual(request.data, b'target=45.0')
+
+    def test_wrong_password_is_asked_again(self):
+        refusal = HTTPError('http://test', 401, 'no', {}, io.BytesIO(b'Wrong or missing password'))
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, {'BATH_PASSWORD': 'wrong'}), \
+                mock.patch.object(logger, 'urlopen', side_effect=refusal), \
+                contextlib.redirect_stdout(out):
+            logger.set_target('http://test', 45.0)
+            self.assertNotIn('BATH_PASSWORD', os.environ)
+        self.assertIn('Wrong or missing password', out.getvalue())
 
     def test_reading_ends_up_in_the_csv(self):
         conn = self.open()

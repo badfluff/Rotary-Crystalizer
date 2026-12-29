@@ -1,0 +1,29 @@
+#pragma once
+
+#include <Arduino.h>
+#include <bathcore/restart_history.hpp>
+
+/**
+ * Remembers why the board restarted and how long it had been running.
+ *
+ * Every second it leaves a note in memory that survives a crash, but not a
+ * power cut. For power cuts it also saves the note to flash every 10 minutes.
+ */
+class RestartLog {
+public:
+  /** Reads the notes of the previous run. Call once in setup(). */
+  void begin();
+
+  /** Call often from loop(). */
+  void update();
+
+  /** For the page: this run and the last restarts. */
+  String json() const;
+
+private:
+  static constexpr uint32_t SAVE_EVERY_S = 600;
+
+  bath::RestartHistory _history; // doesn't change after begin()
+  uint32_t _notedAt_s = 0;
+  uint32_t _savedAt_s = 0;
+};

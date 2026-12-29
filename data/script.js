@@ -33,6 +33,15 @@ const FAULTS = {
   not_warming: 'The heater ran at 50% or more for 10 minutes and the water warmed by less than 1 °C. Check that the water probe is in the water and the hot plate is on.',
   bad_controller: 'The controller returned an invalid number.',
 };
+const SYSTEM_REFRESH_MS = 30000;
+const RESTART_REASONS = {
+  power_on: 'Power on, reset button or upload',
+  software: 'Restarted by the firmware',
+  crash: 'Crash',
+  watchdog: 'Got stuck, restarted by the watchdog',
+  low_voltage: 'Supply voltage too low',
+  unknown: 'Unknown reason',
+};
 const PROBE_ROLES = { none: 'No role', water: 'Water', tote: 'Tote air', room: 'Room' };
 
 // One reading as the ESP32 sends it. These are also the names in the log and the CSV files.
@@ -351,16 +360,8 @@ function saveProbe(address, role, offset) {
     alert('The offset must be between -5 and 5 °C.');
     return;
   }
-  fetch('/probes', {
-    method: 'POST',
-    body: new URLSearchParams({ address, role: role.value, offset: offsetValue }),
-  })
-    .then((response) => {
-      if (!response.ok) {
-        throw new Error('The ESP32 refused the change');
-      }
-      return loadProbes();
-    })
+  post('/probes', { address, role: role.value, offset: offsetValue })
+    .then(loadProbes)
     .then((probes) => {
       // Another probe may have lost its role to this one.
       (probes ?? []).forEach((probe) => {
@@ -371,7 +372,7 @@ function saveProbe(address, role, offset) {
     })
     .catch((error) => {
       console.error('Failed to save the sensor', error);
-      alert('Failed to save the sensor.');
+      alert(`The sensor was not saved. ${error.message}`);
     });
 }
 
@@ -414,16 +415,25 @@ function connectWebSocket() {
   });
 }
 
-// Sends a command. The ESP32 answers with the reason if it refuses.
+const passwordInput = document.getElementById('password');
+passwordInput.value = localStorage.getItem('bathPassword') ?? '';
+passwordInput.addEventListener('change', () => localStorage.setItem('bathPassword', passwordInput.value));
+
+// Asks the ESP32 to change something. Fails with its reason if it refuses.
+async function post(path, fields) {
+  const response = await fetch(path, {
+    method: 'POST',
+    headers: { 'X-Password': encodeURIComponent(passwordInput.value) },
+    body: new URLSearchParams(fields),
+  });
+  if (!response.ok) {
+    throw new Error(await response.text());
+  }
+}
+
 function sendCommand(path, fields, done) {
-  fetch(path, { method: 'POST', body: new URLSearchParams(fields) })
-    .then(async (response) => {
-      const text = await response.text();
-      if (!response.ok) {
-        throw new Error(text);
-      }
-      setStatus(done, false);
-    })
+  post(path, fields)
+    .then(() => setStatus(done, false))
     .catch((error) => {
       setStatus('Not done', true);
       alert(error.message);
@@ -431,6 +441,50 @@ function sendCommand(path, fields, done) {
 }
 
 const fieldValue = (id) => document.getElementById(id).value;
+
+// --- The board itself ---
+
+function formatDuration(seconds) {
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 1) return `${seconds} s`;
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  return hours < 48 ? `${hours} h ${minutes % 60} min` : `${Math.floor(hours / 24)} days ${hours % 24} h`;
+}
+
+function describeRun(restart, saveInterval) {
+  if (restart.exact) return `after running for ${formatDuration(restart.ranFor)}`;
+  if (restart.ranFor === 0) return `after running for less than ${formatDuration(saveInterval)}, or never before`;
+  return `after running for ${formatDuration(restart.ranFor)} to ${formatDuration(restart.ranFor + saveInterval)}`;
+}
+
+function loadSystem() {
+  fetch('/system')
+    .then((response) => response.json())
+    .then((system) => {
+      document.getElementById('systemState').textContent = `Running for ${formatDuration(system.uptime)}. `
+        + `Free memory ${Math.round(system.freeMemory / 1024)} KB, lowest ${Math.round(system.lowestMemory / 1024)} KB. `
+        + `Wi-Fi signal ${system.wifiSignal} dBm. Started ${system.starts} times in all.`;
+      document.getElementById('restartList').replaceChildren(...system.restarts.map((restart) => {
+        const row = document.createElement('div');
+        row.className = 'log-row';
+        const info = document.createElement('div');
+        info.className = 'log-info';
+        const reason = document.createElement('div');
+        reason.className = 'log-name';
+        reason.textContent = RESTART_REASONS[restart.reason] ?? restart.reason;
+        const details = document.createElement('div');
+        details.className = 'log-meta';
+        details.textContent = describeRun(restart, system.saveInterval)
+          + (restart.lastSeen ? `, last seen ${new Date(restart.lastSeen * 1000).toLocaleString()}` : '')
+          + (restart.lowestMemory ? `, lowest memory ${Math.round(restart.lowestMemory / 1024)} KB` : '');
+        info.append(reason, details);
+        row.append(info);
+        return row;
+      }));
+    })
+    .catch((error) => console.error('Failed to load the state of the ESP32', error));
+}
 
 function initChart() {
   const ctx = document.getElementById('tempChart').getContext('2d');
@@ -810,4 +864,6 @@ document.addEventListener('DOMContentLoaded', () => {
   loadSessions();
   loadProbes();
   setInterval(loadProbes, PROBE_REFRESH_MS);
+  loadSystem();
+  setInterval(loadSystem, SYSTEM_REFRESH_MS);
 });

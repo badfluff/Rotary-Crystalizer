@@ -7,6 +7,8 @@ static AsyncWebServer server(80);
 static AsyncWebSocket ws("/ws");
 static ControlTask *control;
 static ProbeBus *probes;
+static const RestartLog *restarts;
+static const char *password;
 
 static String jsonNumber(float value, int decimals) {
   return isnan(value) ? String("null") : String(value, decimals);
@@ -34,6 +36,20 @@ void broadcastState() {
   if (ws.count() > 0) {
     ws.textAll(stateJson());
   }
+}
+
+// Handles a request only if it carries the password. A header, unlike a form field or a cookie,
+// can't be sent by some other web page that is open in the same browser.
+static ArRequestHandlerFunction withPassword(ArRequestHandlerFunction handler) {
+  return [handler](AsyncWebServerRequest *request) {
+    // The senders write special characters as %xx, because a header can't carry all of them.
+    if (request->hasHeader("X-Password") &&
+        request->urlDecode(request->header("X-Password")) == password) {
+      handler(request);
+    } else {
+      request->send(401, "text/plain", "Wrong or missing password");
+    }
+  };
 }
 
 // A number from a form field. False if it is missing or isn't a number.
@@ -125,25 +141,31 @@ static void onSetProbe(AsyncWebServerRequest *request) {
   request->send(200, "text/plain", "OK");
 }
 
-void startWebPage(ControlTask &controlTask, ProbeBus &probeBus) {
+void startWebPage(ControlTask &controlTask, ProbeBus &probeBus, const RestartLog &restartLog,
+                  const char *commandPassword) {
   control = &controlTask;
   probes = &probeBus;
+  restarts = &restartLog;
+  password = commandPassword;
 
   if (!LittleFS.begin(true)) {
     Serial.println("Error mounting LittleFS: the page is missing, but commands work");
   }
-  server.on("/setTargetTemperature", HTTP_POST, onSetTarget);
-  server.on("/manual", HTTP_POST, onManual);
-  server.on("/stop", HTTP_POST, [](AsyncWebServerRequest *request) {
+  server.on("/setTargetTemperature", HTTP_POST, withPassword(onSetTarget));
+  server.on("/manual", HTTP_POST, withPassword(onManual));
+  server.on("/stop", HTTP_POST, withPassword([](AsyncWebServerRequest *request) {
     send(request, {ControlTask::Command::stop, 0, {}});
-  });
-  server.on("/resetFault", HTTP_POST, [](AsyncWebServerRequest *request) {
+  }));
+  server.on("/resetFault", HTTP_POST, withPassword([](AsyncWebServerRequest *request) {
     send(request, {ControlTask::Command::resetFault, 0, {}});
-  });
+  }));
   server.on("/probes", HTTP_GET, [](AsyncWebServerRequest *request) {
     request->send(200, "application/json", probes->json());
   });
-  server.on("/probes", HTTP_POST, onSetProbe);
+  server.on("/probes", HTTP_POST, withPassword(onSetProbe));
+  server.on("/system", HTTP_GET, [](AsyncWebServerRequest *request) {
+    request->send(200, "application/json", restarts->json());
+  });
 
   ws.onEvent([](AsyncWebSocket *, AsyncWebSocketClient *client, AwsEventType type, void *,
                 uint8_t *, size_t) {

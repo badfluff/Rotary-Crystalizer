@@ -246,11 +246,10 @@ struct Bath {
     }
 };
 
-// Kp, Ki, Kd rising, Kd falling, slope window, integral band
-static const double kDefaultPid[] = {0.05, 0.0003, 15, 5, 30, 3};
-// The default settings get stuck about 3 °C below targets of 60 °C and more, because Kp times the
-// band is less than the power that holds them. These don't.
-static const double kStrongerPid[] = {0.1, 0.0001, 30, 10, 30, 3};
+// Kp, Ki, Kd rising, Kd falling, slope window, integral band. The same as PID_SETTINGS in main.cpp.
+// Kp times the band must be more than the power that holds the target (29% at 80 °C). Otherwise the
+// water stops warming before it reaches the band, and the integral never starts.
+static const double kDefaultPid[] = {0.1, 0.0001, 30, 10, 30, 3};
 
 static void expect_holds(double target, const double* params) {
     Rig rig(*find_controller("firmware_pid"), params);
@@ -270,8 +269,8 @@ static void expect_holds(double target, const double* params) {
 static void test_pid_holds_its_target_without_a_false_alarm() {
     expect_holds(35, kDefaultPid);
     expect_holds(45, kDefaultPid);
-    expect_holds(60, kStrongerPid);
-    expect_holds(80, kStrongerPid);
+    expect_holds(60, kDefaultPid);
+    expect_holds(80, kDefaultPid);
 }
 
 static void test_probe_that_fell_out_is_noticed() {

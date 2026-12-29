@@ -2,6 +2,7 @@
 import argparse
 import base64
 import csv
+import getpass
 import hashlib
 import os
 import shlex
@@ -14,7 +15,7 @@ import threading
 import time
 from datetime import datetime
 from urllib.error import HTTPError, URLError
-from urllib.parse import urljoin, urlparse
+from urllib.parse import quote, urljoin, urlparse
 from urllib.request import Request, urlopen
 
 DEFAULT_DB = os.path.join(os.path.dirname(__file__), 'esp32_data.db')
@@ -94,10 +95,11 @@ def http_get(url, timeout=10):
         return resp.read().decode('utf-8')
 
 
-def http_post(url, data, timeout=10):
+def http_post(url, data, password, timeout=10):
     body = data.encode('utf-8')
     req = Request(url, data=body, method='POST')
     req.add_header('Content-Type', 'application/x-www-form-urlencoded')
+    req.add_header('X-Password', quote(password, safe=''))
     with urlopen(req, timeout=timeout) as resp:
         return resp.read().decode('utf-8')
 
@@ -553,12 +555,21 @@ def export_session(conn, session_id, output_path):
         print(f'Exported session {session_id} to {output_path}')
 
 
+def command_password():
+    """The password from Secrets.hpp: from the environment variable BATH_PASSWORD, or typed in once."""
+    if 'BATH_PASSWORD' not in os.environ:
+        os.environ['BATH_PASSWORD'] = getpass.getpass('Password of the ESP32: ')
+    return os.environ['BATH_PASSWORD']
+
+
 def set_target(host, target):
     url = urljoin(host + '/', 'setTargetTemperature')
     payload = f'target={target}'
     try:
-        http_post(url, payload)
+        http_post(url, payload, command_password())
     except HTTPError as exc:
+        if exc.code == 401:
+            os.environ.pop('BATH_PASSWORD', None)  # ask again next time
         print(f'The ESP32 refused: {exc.read().decode("utf-8", errors="replace")}')
     except URLError as exc:
         print(f'Could not reach the ESP32: {exc.reason}')
