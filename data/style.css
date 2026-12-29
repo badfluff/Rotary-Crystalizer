@@ -136,6 +136,7 @@ main {
   gap: 14px;
 }
 
+select,
 input[type="number"] {
   width: 100%;
   min-width: 0;
@@ -296,6 +297,36 @@ canvas {
 .log-actions {
   display: grid;
   gap: 10px;
+}
+
+.probes-panel {
+  display: grid;
+  gap: 16px;
+}
+
+.probes-panel h2 {
+  margin: 0 0 6px;
+}
+
+.probe-controls {
+  display: grid;
+  grid-template-columns: 130px 110px auto;
+  gap: 10px;
+}
+
+.probe-controls select,
+.probe-controls input,
+.probe-controls button {
+  padding: 10px 12px;
+}
+
+.probe-controls option {
+  background: var(--bg);
+}
+
+.probe-controls button {
+  background: rgba(100, 210, 255, 0.14);
+  color: var(--text);
 }
 
 .log-actions button {

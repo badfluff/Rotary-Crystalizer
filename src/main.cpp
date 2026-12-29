@@ -3,12 +3,11 @@
 #include <ESPAsyncWebServer.h>
 #include <FS.h>
 #include <LittleFS.h>
-#include <OneWire.h>
-#include <DallasTemperature.h>
 
 #include "LED.hpp"
 #include "PWMController.hpp"
 #include "PIDController.hpp"
+#include "ProbeBus.hpp"
 #include "TemperatureController.hpp"
 #include "Secrets.hpp"
 
@@ -29,8 +28,9 @@ static const char *WIFI_SSID = WIFI_SSID_STR;
 static const char *WIFI_PASSWORD = WIFI_PASSWORD_STR;
 
 // --- Temperature sensing ---
-static const uint8_t SENSOR_RESOLUTION_BITS = 12;
-static const unsigned long TEMP_CONVERSION_MS = 750; // 12-bit conversion time
+// The probes are read once per second; see ProbeBus. Without a good water reading
+// for this long, the heater goes off until readings return.
+static const unsigned long WATER_TIMEOUT_MS = 10000;
 
 // --- Heater output (slow PWM) ---
 static const unsigned long HEATER_PWM_PERIOD_MS = 2000;
@@ -72,8 +72,7 @@ static const float DT_MAX_S = 5.0f;
 // ===========================================================================
 
 LED debugLED(DEBUG_LED_PIN);
-OneWire oneWire(ONEWIRE_PIN);
-DallasTemperature sensors(&oneWire);
+ProbeBus probes(ONEWIRE_PIN);
 AsyncWebServer server(80);
 AsyncWebSocket ws("/ws");
 
@@ -83,16 +82,16 @@ PIDController pid(PID_KP, PID_KI, PID_KD_RISING, 0.0f, 1.0f,
 TemperatureController controller(pid);
 
 // Shared state (single-threaded loop; web handlers only read/set scalars).
-volatile float g_currentTempC = DEFAULT_TARGET_C;
+volatile float g_currentTempC = NAN; // last good water reading; NAN before the first
+volatile bool g_waterValid = false;  // did the water probe answer this time?
+volatile float g_toteTempC = NAN;    // NAN if the probe is missing or has no role
+volatile float g_roomTempC = NAN;
 volatile float g_targetTempC = DEFAULT_TARGET_C;
 volatile float g_heatingPower = 0.0f; // 0..1
 volatile float g_pTerm = 0.0f; // proportional contribution to power
 volatile float g_dTerm = 0.0f; // derivative contribution to power
 volatile float g_iTerm = 0.0f; // integral contribution to power
 
-// Non-blocking temperature-conversion bookkeeping.
-bool g_conversionPending = false;
-unsigned long g_conversionRequestedAt = 0;
 unsigned long g_lastSampleMillis = 0;
 bool g_haveFirstSample = false;
 
@@ -100,29 +99,31 @@ bool g_haveFirstSample = false;
 //  Network + web server
 // ===========================================================================
 
-void broadcastState() {
-  const String payload = String("{\"temperature\":") + String(g_currentTempC, 2) +
-                         String(",\"target\":") + String(g_targetTempC, 2) +
-                         String(",\"heatingPower\":") + String(g_heatingPower, 4) +
-                         String(",\"pTerm\":") + String(g_pTerm, 4) +
-                         String(",\"dTerm\":") + String(g_dTerm, 4) +
-                         String(",\"iTerm\":") + String(g_iTerm, 4) +
-                         String("}");
-  ws.textAll(payload);
+String jsonNumber(float value, int decimals) {
+  return isnan(value) ? String("null") : String(value, decimals);
 }
+
+String stateJson() {
+  return String("{\"temperature\":") + jsonNumber(g_currentTempC, 4) +
+         String(",\"target\":") + String(g_targetTempC, 2) +
+         String(",\"heatingPower\":") + String(g_heatingPower, 4) +
+         String(",\"pTerm\":") + String(g_pTerm, 4) +
+         String(",\"dTerm\":") + String(g_dTerm, 4) +
+         String(",\"iTerm\":") + String(g_iTerm, 4) +
+         String(",\"toteTemp\":") + jsonNumber(g_toteTempC, 4) +
+         String(",\"roomTemp\":") + jsonNumber(g_roomTempC, 4) +
+         String(",\"relayOn\":") + (heater.isOn() ? "1" : "0") +
+         String(",\"sensorValid\":") + (g_waterValid ? "1" : "0") +
+         String("}");
+}
+
+void broadcastState() { ws.textAll(stateJson()); }
 
 void onWsEvent(AsyncWebSocket *server, AsyncWebSocketClient *client,
                AwsEventType type, void *arg, uint8_t *data, size_t len) {
   if (type == WS_EVT_CONNECT) {
-    Serial.printf("WebSocket connected: client #%u\n", client->id());
-    const String payload = String("{\"temperature\":") + String(g_currentTempC, 2) +
-                           String(",\"target\":") + String(g_targetTempC, 2) +
-                           String(",\"heatingPower\":") + String(g_heatingPower, 4) +
-                           String(",\"pTerm\":") + String(g_pTerm, 4) +
-                           String(",\"dTerm\":") + String(g_dTerm, 4) +
-                           String(",\"iTerm\":") + String(g_iTerm, 4) +
-                           String("}");
-    client->text(payload);
+    Serial.printf("WebSocket connected: client #%lu\n", (unsigned long)client->id());
+    client->text(stateJson());
   }
 }
 
@@ -184,34 +185,41 @@ void setupServer() {
     }
   });
 
+  server.on("/probes", HTTP_GET, [](AsyncWebServerRequest *request) {
+    request->send(200, "application/json", probes.json());
+  });
+
+  // address: 16 hex digits, role: water, tote, room or none, offset: in °C
+  server.on("/probes", HTTP_POST, [](AsyncWebServerRequest *request) {
+    bath::ProbeAddress address;
+    if (!request->hasParam("address", true) || !request->hasParam("role", true) ||
+        !bath::parse_address(request->getParam("address", true)->value().c_str(), address)) {
+      request->send(400, "text/plain", "Missing or wrong 'address' or 'role'");
+      return;
+    }
+    const String roleName = request->getParam("role", true)->value();
+    if (roleName == "none") {
+      probes.unassign(address);
+      request->send(200, "text/plain", "OK");
+      return;
+    }
+    bath::Role role;
+    const float offset = request->hasParam("offset", true)
+                             ? request->getParam("offset", true)->value().toFloat()
+                             : 0.0f;
+    if (!bath::parse_role(roleName.c_str(), role) || !probes.assign(address, role, offset)) {
+      request->send(400, "text/plain", "Unknown role, or offset beyond 5 C");
+      return;
+    }
+    request->send(200, "text/plain", "OK");
+  });
+
   server.begin();
 }
 
 // ===========================================================================
-//  Temperature acquisition (non-blocking) and control
+//  Control
 // ===========================================================================
-
-// Kicks off conversions and, once ready, returns true with a fresh reading.
-bool readTemperature(unsigned long now, float &outTempC) {
-  if (!g_conversionPending) {
-    sensors.requestTemperatures();
-    g_conversionPending = true;
-    g_conversionRequestedAt = now;
-    return false;
-  }
-
-  if (now - g_conversionRequestedAt < TEMP_CONVERSION_MS) {
-    return false;
-  }
-
-  g_conversionPending = false;
-  const float tempC = sensors.getTempCByIndex(0);
-  if (tempC == DEVICE_DISCONNECTED_C) {
-    return false; // ignore bad reads, keep last known value
-  }
-  outTempC = tempC;
-  return true;
-}
 
 void runControlStep(unsigned long now, float tempC) {
   float dt;
@@ -233,6 +241,36 @@ void runControlStep(unsigned long now, float tempC) {
   g_dTerm = controller.pid().dTerm();
   g_iTerm = controller.pid().iTerm();
   heater.setDuty(power);
+}
+
+void heaterOff() {
+  heater.off();
+  g_heatingPower = 0.0f;
+}
+
+// Once per second, when the probes have been read.
+void onReadings(unsigned long now) {
+  const ProbeBus::Reading &tote = probes.reading(bath::Role::tote);
+  const ProbeBus::Reading &room = probes.reading(bath::Role::room);
+  g_toteTempC = tote.valid ? tote.tempC : NAN;
+  g_roomTempC = room.valid ? room.tempC : NAN;
+
+  // A different water probe means the old target can't be trusted, so start again from zero.
+  if (probes.waterProbeChanged()) {
+    heaterOff();
+    controller.setTarget(DEFAULT_TARGET_C);
+    g_targetTempC = DEFAULT_TARGET_C;
+    g_currentTempC = NAN;
+    g_haveFirstSample = false;
+  }
+
+  const ProbeBus::Reading &water = probes.reading(bath::Role::water);
+  g_waterValid = water.valid;
+  if (water.valid) {
+    runControlStep(now, water.tempC);
+  } else if (!g_haveFirstSample || now - g_lastSampleMillis > WATER_TIMEOUT_MS) {
+    heaterOff();
+  }
   broadcastState();
 }
 
@@ -252,11 +290,8 @@ void setup() {
   controller.pid().setDerivativeGains(PID_KD_RISING, PID_KD_FALLING);
 
   setupNetwork();
+  probes.begin();
   setupServer();
-
-  sensors.begin();
-  sensors.setResolution(SENSOR_RESOLUTION_BITS);
-  sensors.setWaitForConversion(false); // non-blocking conversions
 }
 
 void loop() {
@@ -264,9 +299,8 @@ void loop() {
 
   debugLED.flash(1500);
 
-  float tempC;
-  if (readTemperature(now, tempC)) {
-    runControlStep(now, tempC);
+  if (probes.update(now)) {
+    onReadings(now);
   }
 
   // Realise the requested heater power via slow PWM every loop.

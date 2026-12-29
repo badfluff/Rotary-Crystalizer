@@ -21,6 +21,7 @@ The project contains firmware, a browser dashboard, and optional logging tools f
 - `src/` - Firmware source code
   - `main.cpp` - ESP32 app entry point, network + web server, control loop
   - `PIDController.hpp` - PID implementation with derivative window and integrator band
+  - `ProbeBus.hpp/.cpp` - reads all probes once per second, keeps their roles and offsets
   - `TemperatureController.hpp` - target wrapper for the PID controller
   - `Secrets.hpp` - excluded credentials and network secrets
   - `Secrets.example.hpp` - template for `Secrets.hpp`
@@ -64,7 +65,17 @@ The dashboard provides:
 - P-term, D-term, and I-term telemetry
 - browser-based logging sessions
 
+### 4. Give each probe its role
+
+The water, tote and room probes (DS18B20) share one data wire on GPIO 25, with one 4.7 kΩ resistor between that wire and 3V3.
+
+In the Sensors panel of the dashboard, warm one probe in your hand to see which one it is, choose its role and press Save. **The heater stays off until a probe has the water role.** The ESP32 remembers the roles and offsets by each probe's own address, so it doesn't matter how they are plugged in.
+
+If the water probe gives no good reading for 10 seconds, the heater goes off until it answers again.
+
 ## Logging
+
+New columns: `T_tote`, `T_room`, `relay_on` (at the moment of the reading) and `sensor_valid`. If the water probe doesn't answer, `sensor_valid` is 0 and `temperature` repeats the last good reading. All temperatures include the offset.
 
 ### Browser logging
 
