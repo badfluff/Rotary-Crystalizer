@@ -14,7 +14,11 @@ void tearDown() {}
 // Milliseconds the relay is on between two times, checked every millisecond.
 static int on_time_ms(HeaterWindow& window, std::uint32_t from, int duration) {
     int on = 0;
-    for (int i = 0; i < duration; ++i) on += window.on_at(from + static_cast<std::uint32_t>(i));
+    for (int i = 0; i < duration; ++i) {
+        const std::uint32_t now = from + static_cast<std::uint32_t>(i);
+        window.advance(now);
+        on += window.on_at(now);
+    }
     return on;
 }
 
@@ -34,7 +38,9 @@ static void test_on_part_comes_first() {
     TEST_ASSERT_TRUE(window.on_at(100));
     TEST_ASSERT_TRUE(window.on_at(599));
     TEST_ASSERT_FALSE(window.on_at(600));
+    TEST_ASSERT_FALSE(window.advance(2099));
     TEST_ASSERT_FALSE(window.on_at(2099));
+    TEST_ASSERT_TRUE(window.advance(2100));
     TEST_ASSERT_TRUE(window.on_at(2100));
 }
 
@@ -63,9 +69,11 @@ static void test_keeps_its_rhythm_after_a_delay() {
     window.start(0);
     window.set_duty(0.5f);
     TEST_ASSERT_TRUE(window.on_at(0));
-    TEST_ASSERT_TRUE(window.on_at(6500));  // 3 periods missed; the 4th began at 6000
+    TEST_ASSERT_TRUE(window.advance(6500));  // 3 periods missed; the 4th began at 6000
+    TEST_ASSERT_TRUE(window.on_at(6500));
     TEST_ASSERT_FALSE(window.on_at(7000));
-    TEST_ASSERT_TRUE(window.on_at(8000));
+    TEST_ASSERT_FALSE(window.on_at(8500));  // late: off until the next advance()
+    TEST_ASSERT_TRUE(window.advance(8000));
 }
 
 static void test_millisecond_counter_overflow() {

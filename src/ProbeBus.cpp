@@ -78,6 +78,7 @@ void ProbeBus::readAll() {
       _filters[i] = {};
     }
     const float raw = _dallas.getTempC(entry.address.data(), 1); // asks once more on an error
+    _pause();
     if (!_filters[i].accept(raw)) {
       continue;
     }
@@ -94,6 +95,7 @@ void ProbeBus::readAll() {
   for (int j = 0; j < foundCount; ++j) {
     if (roles.role_of(found[j].address) < 0) {
       const float raw = _dallas.getTempC(found[j].address.data());
+      _pause();
       if (raw > DEVICE_DISCONNECTED_C) {
         found[j].rawC = raw;
       }
@@ -112,6 +114,7 @@ void ProbeBus::search() {
   ProbeAddress address;
   _wire.reset_search();
   while (count < MAX_FOUND && _wire.search(address.data())) {
+    _pause();
     if (bath::is_ds18b20(address)) {
       found[count++].address = address;
     }

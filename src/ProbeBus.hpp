@@ -5,13 +5,14 @@
 #include <OneWire.h>
 #include <bathcore/probes.hpp>
 
+#include <functional>
 #include <mutex>
 
 /**
  * All DS18B20 probes on one data wire, read together once per second.
  *
- * begin() and update() belong to loop(). The functions for the web page may be
- * called from the web server's task; a mutex guards what they share.
+ * begin() and update() belong to the control task. The functions for the web
+ * page may be called from the web server's task; a mutex guards what they share.
  */
 class ProbeBus {
 public:
@@ -26,6 +27,12 @@ public:
 
   /** Non-blocking. Returns true once per second, when new readings are in. */
   bool update(uint32_t nowMs);
+
+  /** Called between two probes, for work that can't wait until all are read. */
+  void onPause(std::function<void()> work) { _pause = work; }
+
+  /** How long ago the latest readings were taken. */
+  uint32_t readingAgeMs() const { return millis() - _requestedMs; }
 
   /** The latest reading of a role. Only valid if that probe just answered. */
   const Reading &reading(bath::Role role) const { return _readings[static_cast<int>(role)]; }
@@ -56,7 +63,8 @@ private:
   OneWire _wire;
   DallasTemperature _dallas;
 
-  // Used by loop() only.
+  // Used by the control task only.
+  std::function<void()> _pause = [] {};
   uint32_t _startedMs = 0;   // when this one-second period began
   uint32_t _requestedMs = 0; // when the probes were told to measure
   bool _started = false;

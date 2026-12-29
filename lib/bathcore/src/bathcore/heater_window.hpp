@@ -23,16 +23,21 @@ public:
     }
     float duty() const { return duty_; }
 
-    // Should the relay be on at this moment? Call it often, with a time that never goes back.
+    // Moves on to the current period. Call it often, with a time that never goes back. Returns true
+    // when a new period has begun, which is the moment to choose its power.
     // Unsigned subtraction keeps this right when the millisecond counter starts again at 0, which
     // happens every 49.7 days.
-    bool on_at(std::uint32_t now_ms) {
-        std::uint32_t elapsed = now_ms - period_start_ms_;
-        if (elapsed >= period_ms_) {
-            period_start_ms_ += elapsed / period_ms_ * period_ms_;  // skip any missed periods
-            elapsed = now_ms - period_start_ms_;
-        }
-        return elapsed < static_cast<std::uint32_t>(static_cast<float>(period_ms_) * duty_);
+    bool advance(std::uint32_t now_ms) {
+        const std::uint32_t periods = (now_ms - period_start_ms_) / period_ms_;
+        period_start_ms_ += periods * period_ms_;
+        return periods > 0;
+    }
+
+    // Should the relay be on at this moment? Only right after advance(). A late call past the end
+    // of the period means off.
+    bool on_at(std::uint32_t now_ms) const {
+        return now_ms - period_start_ms_ <
+               static_cast<std::uint32_t>(static_cast<float>(period_ms_) * duty_);
     }
 
 private:

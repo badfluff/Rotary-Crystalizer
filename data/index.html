@@ -56,12 +56,34 @@
                 </div>
             </section>
 
+            <section class="panel fault-panel" id="faultPanel" hidden>
+                <div>
+                    <h2>The heater is locked</h2>
+                    <p id="faultText"></p>
+                </div>
+                <button id="resetFault">Reset</button>
+            </section>
+
             <section class="panel controls-panel">
+                <div class="mode-row">
+                    <div>Mode: <strong id="mode">–</strong></div>
+                    <button id="stopHeater" class="danger">Stop heating</button>
+                </div>
                 <div class="control-group">
                     <label for="targetInput">Set Target Temperature</label>
                     <div class="input-row">
-                        <input id="targetInput" type="number" placeholder="Enter °C">
+                        <input id="targetInput" type="number" min="0" max="80" placeholder="0 to 80 °C">
                         <button id="setTarget">Set Target</button>
+                    </div>
+                </div>
+                <div class="control-group">
+                    <label for="manualPower">Manual Mode</label>
+                    <p class="chart-subtitle">Constant power, without the PID. It stops at the temperature or after the time, whichever comes first.</p>
+                    <div class="manual-row">
+                        <input id="manualPower" type="number" min="0" max="100" placeholder="Power %" aria-label="Power in percent">
+                        <input id="manualMaxTemp" type="number" min="0" max="80" placeholder="Stop at °C" aria-label="Stop at this temperature in °C">
+                        <input id="manualMinutes" type="number" min="1" max="1440" placeholder="Minutes" aria-label="Stop after this many minutes">
+                        <button id="startManual">Start</button>
                     </div>
                 </div>
             </section>

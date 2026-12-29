@@ -19,13 +19,14 @@ The project contains firmware, a browser dashboard, and optional logging tools f
 
 - `platformio.ini` - PlatformIO configuration for `esp32doit-devkit-v1`
 - `src/` - Firmware source code
-  - `main.cpp` - ESP32 app entry point, network + web server, control loop
-  - `PIDController.hpp` - PID implementation with derivative window and integrator band
+  - `main.cpp` - pins, PID settings, start-up
+  - `ControlTask.hpp/.cpp` - reads the probes, chooses the power and switches the relay in its own task
+  - `WebPage.hpp/.cpp` - the page and its commands
   - `ProbeBus.hpp/.cpp` - reads all probes once per second, keeps their roles and offsets
-  - `TemperatureController.hpp` - target wrapper for the PID controller
   - `Secrets.hpp` - excluded credentials and network secrets
   - `Secrets.example.hpp` - template for `Secrets.hpp`
 - `lib/bathcore/` - the parts that decide something, in plain C++17 without Arduino
+- `lib/controllers/` - your own controllers and the list of all of them
 - `test/` - tests of `bathcore` that run on a PC
 - `data/` - Web dashboard assets
   - `index.html` - dashboard UI
@@ -73,9 +74,25 @@ In the Sensors panel of the dashboard, warm one probe in your hand to see which 
 
 If the water probe gives no good reading for 10 seconds, the heater goes off until it answers again.
 
+## When the heater stops by itself
+
+| What happened | What the ESP32 does |
+| --- | --- |
+| No good water reading for 10 seconds | Heater off until readings return |
+| Water above 85 °C | Heater locked |
+| Power at 50% or more for 10 minutes, and the water warmed by less than 1 °C | Heater locked |
+| The controller returned an invalid number | Heater locked |
+| Manual mode reached its temperature or time limit | Heater off |
+
+A locked heater stays off until you press Reset on the page. Targets must be between 0 and 80 °C. A restart also ends the run, with the heater off.
+
+## Controllers
+
+The PID is `engine/controllers/firmware_pid.cpp` in the crystal-bath-sim repository, the same file the simulator uses. `platformio.ini` names the exact commit. To add your own, see `lib/controllers/src/controller_list.cpp`.
+
 ## Logging
 
-New columns: `T_tote`, `T_room`, `relay_on` (at the moment of the reading) and `sensor_valid`. If the water probe doesn't answer, `sensor_valid` is 0 and `temperature` repeats the last good reading. All temperatures include the offset.
+New columns: `T_tote`, `T_room`, `relay_on` (at the moment of the reading) and `sensor_valid`, `control_mode` (idle, running, manual or fault). If the water probe doesn't answer, `sensor_valid` is 0 and `temperature` repeats the last good reading. All temperatures include the offset.
 
 ### Browser logging
 
@@ -95,10 +112,12 @@ Once running, use commands such as `start`, `stop`, `list`, and `export`.
 
 The PID controller is tuned for a hot-plate/water system with a relatively slow thermal response. Important design decisions include:
 
-- `PID_KP` is sized so the P term drops below the steady-state hold power before the setpoint is reached.
-- `PID_KI` only integrates inside a band around the setpoint to avoid windup during warm-up.
-- `PID_KD_RISING` and `PID_KD_FALLING` are separate to reflect the asymmetry between heating and cooling.
+- `Kp` is sized so the P term drops below the steady-state hold power before the setpoint is reached.
+- `Ki` only integrates inside a band around the setpoint to avoid windup during warm-up.
+- The two `Kd` values are separate to reflect the asymmetry between heating and cooling.
 - The derivative term is estimated over a rolling 30-second window.
+
+- **Known limit:** with these settings the simulator predicts that targets of 60 °C and above are missed by about 3 °C. The integral only learns within 3 °C, and at that distance `Kp` gives less power than the bath needs.
 
 ## Notes
 
@@ -111,7 +130,7 @@ The PID controller is tuned for a hot-plate/water system with a relatively slow 
 - GitHub runs those tests and a full build for every pull request, and reports the firmware size
 - All library versions are fixed in `platformio.ini`; change them there
 - Add new web UI features in `data/script.js` and `data/index.html`
-- Tune PID behavior in `src/main.cpp` and `src/PIDController.hpp`
+- Tune the PID in `src/main.cpp` (`PID_SETTINGS`). Try new values in the simulator first
 - Use `tools/esp32_logger.py` to capture and inspect runtime behavior remotely
 
 ## License
