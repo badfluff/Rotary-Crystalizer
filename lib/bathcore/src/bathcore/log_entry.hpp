@@ -2,10 +2,13 @@
 #pragma once
 
 #include <bathcore/bath_control.hpp>
+#include <bathcore/crc16.hpp>
+#include <controller_list.hpp>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 
 namespace bath {
 
@@ -14,11 +17,9 @@ enum class EntryType : std::uint8_t {
     start = 2,    // the board started
     clock = 3,    // the time became known
     offsets = 4,  // the probes' offsets, at the start and after a change
-    // These three describe a run completely, when it starts and after every change of it.
-    run = 5,      // its controller
-    setting = 6,  // one for each setting of the controller
-    piece = 7,    // one for each straight piece of the target
+    // 5 to 7 described a run in an earlier format. That is in run_record.hpp now.
     state = 8,    // what the board needs to go on after a restart, once a minute
+    change = 9,   // a setting of the controller was changed during the run
 };
 
 // All numbers are little-endian, the byte order of both the ESP32 and a PC.
@@ -59,15 +60,7 @@ private:
     std::uint16_t checksum() const {
         std::uint8_t bytes[32];
         std::memcpy(bytes, this, 32);
-        std::uint16_t crc = 0xFFFF;
-        for (int i = 0; i < 32; ++i) {
-            if (i == 14 || i == 15) continue;  // the checksum itself
-            crc ^= static_cast<std::uint16_t>(bytes[i] << 8);
-            for (int bit = 0; bit < 8; ++bit) {
-                crc = static_cast<std::uint16_t>(crc & 0x8000 ? (crc << 1) ^ 0x1021 : crc << 1);
-            }
-        }
-        return crc;
+        return crc16(bytes + 16, 16, crc16(bytes, 14));  // without the checksum itself
     }
 };
 static_assert(sizeof(LogEntry) == 32 && offsetof(LogEntry, data) == 16);
@@ -78,7 +71,7 @@ struct ReadingData {
     std::int16_t water, tote, room;  // °C with the offset, times 256; kMissing if no reading
     std::int16_t target;             // °C times 256
     std::int16_t duty;               // power from 0 to 1, times 10000
-    std::int16_t terms[3];           // internal values of the controller, times 1000
+    std::uint8_t controller_data[kControllerDataSize];  // see controller_data.hpp
     static constexpr std::int16_t kMissing = INT16_MIN;
 };
 
@@ -97,20 +90,9 @@ struct ClockData {
     std::uint32_t uptime_s;  // seconds since the start, at the moment in `time`
 };
 
-struct RunData {
-    char controller[16];  // its name, cut off if it is longer, and filled up with zeros
-};
-
-struct SettingData {
-    float value;
-    char name[12];  // like the controller's name
-};
-
-struct PieceData {
-    std::uint16_t index, count;
-    float T_C;  // at the start
-    float rate_C_per_h;
-    std::uint32_t start_s;  // since the start of the run
+struct ChangeData {
+    float before, after;
+    std::uint8_t setting;  // its place among the settings of the run's record, from 0
 };
 
 struct StateData {
@@ -123,11 +105,17 @@ struct StateData {
     float held_C;            // the temperature during a hold
 };
 
-// Scales a number to 16 bits. Too large ones stop at the limit; NaN becomes kMissing.
-inline std::int16_t to_int16(double value, double scale) {
-    if (std::isnan(value)) return ReadingData::kMissing;
+// Scales a number to a whole one. Too large ones stop at the limit; NaN becomes the lowest value,
+// which nothing else becomes.
+template <class T>
+T to_int(double value, double scale) {
+    if (std::isnan(value)) return std::numeric_limits<T>::min();
+    constexpr double kLimit = std::numeric_limits<T>::max();
     const double scaled = std::round(value * scale);
-    return static_cast<std::int16_t>(scaled > 32767 ? 32767 : scaled < -32767 ? -32767 : scaled);
+    return static_cast<T>(scaled > kLimit ? kLimit : scaled < -kLimit ? -kLimit : scaled);
+}
+inline std::int16_t to_int16(double value, double scale) {
+    return to_int<std::int16_t>(value, scale);
 }
 
 inline std::uint8_t reading_flags(Mode mode, Fault fault, bool relay_on) {

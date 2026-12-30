@@ -7,7 +7,7 @@
 namespace bath {
 
 // What the board writes down once a minute and at every change, to go on after a restart. The
-// recipe itself is in a file.
+// recipe itself is in the run's record (run_record.hpp).
 struct SavedState {
     std::uint16_t run = 0;         // number of the run that is going on, 0 for none
     Fault fault = Fault::none;     // a locked heater stays locked

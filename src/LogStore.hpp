@@ -11,15 +11,18 @@
 
 #include "ControlTask.hpp"
 #include "RestartLog.hpp"
+#include "RunStore.hpp"
 
 /**
- * Keeps every reading in the flash, about 11 hours of them, even without power.
+ * Keeps every reading in the flash, about 9 hours of them, even without power.
  *
  * Writing happens in a task of its own, because the flash is sometimes busy for
  * a while. The control task only puts its readings in a queue.
  */
 class LogStore {
 public:
+  explicit LogStore(RunStore &runs) : _runs(runs) {}
+
   using Restore = std::function<void(const bath::SavedState &, const bath::Plan &)>;
 
   /**
@@ -72,12 +75,11 @@ private:
   void loop();
   void loadName();
   bath::SavedState findState();
-  bath::Plan loadPlan(uint16_t number);
-  void savePlan(const bath::RunPlan &plan);
   void write(bath::LogEntry &entry);
   void write(const Item &item);
-  void writePlan(const bath::LogEntry &reading);
+  void writeChanges(const bath::LogEntry &reading);
 
+  RunStore &_runs;
   Partition _partition;
   bath::FlashLog<Partition> _log{_partition};
   QueueHandle_t _queue = nullptr;
@@ -100,6 +102,7 @@ private:
   bath::Plan _plan;
 
   // Used by the log task only.
+  bath::Plan _loggedPlan;
   bool _clockLogged = false;
   bool _offsetsLogged = false;
   int16_t _offsets[bath::kRoles]{};

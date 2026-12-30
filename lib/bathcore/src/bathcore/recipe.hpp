@@ -66,6 +66,18 @@ public:
         return true;
     }
 
+    // Or piece by piece, to make the same recipe again from what operator[] gave. The last piece is
+    // the final hold.
+    bool piece(const Piece& p) {
+        const bool in_order = n_ == 0 ? p.start_s == 0
+                                      : p.start_s >= end_s_ && p.start_s <= kMaxLength_h * 3600;
+        if (!in_order || !target_ok(p.T_C) || !std::isfinite(p.rate_C_per_h)) return false;
+        if (n_ == kMaxPieces) return false;
+        add(p);
+        end_s_ = p.start_s;
+        return true;
+    }
+
     // --- Use it ---
 
     bool empty() const { return n_ == 0; }

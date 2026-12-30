@@ -11,19 +11,20 @@ The project contains the firmware, the ESP32's own web page, and a tool that sav
 - Asymmetric derivative gains for rising/falling temperature response
 - Banded integrator so the integral term only learns near the setpoint
 - Web UI served from LittleFS for live monitoring and setpoint control
-- A log of about 11 hours in the ESP32's own flash, which survives restarts
+- A log of about 9 hours in the ESP32's own flash, which survives restarts
 - A web API for the log server and other programs
 
 ## Repository Layout
 
 - `platformio.ini` - PlatformIO configuration for `esp32doit-devkit-v1`
-- `partitions.csv` - how the ESP32's flash is divided
+- `partitions.csv` - how the ESP32's flash is divided. A change only takes effect with an upload over USB
 - `src/` - Firmware source code
   - `main.cpp` - pins and start-up
   - `ControlTask.hpp/.cpp` - reads the probes, chooses the power and switches the relay in its own task
   - `WebApi.hpp/.cpp` - the page and the addresses under `/api`
   - `RestartLog.hpp/.cpp` - remembers why the board restarted
   - `LogStore.hpp/.cpp` - keeps every reading in the flash
+  - `RunStore.hpp/.cpp` - keeps the controller, settings and recipe of the last 8 runs
   - `SmartPlug.hpp/.cpp` - keeps the hot plate's smart plug on, or cuts it
   - `Alerts.hpp/.cpp` - sends messages to your phone
   - `Updates.hpp/.cpp` - takes new firmware over Wi-Fi, and goes back if it doesn't work
@@ -59,7 +60,7 @@ pio run -e esp32doit-devkit-v1 --target upload
 pio run -e esp32doit-devkit-v1 --target uploadfs
 ```
 
-The second command uploads the web UI files to LittleFS. When you update from a version without `partitions.csv`, run both once: the page's area has a new size, so the old page is erased. The probe roles and offsets stay.
+The second command uploads the web UI files to LittleFS. When `partitions.csv` has changed, or you update from a version without it, run both over USB once, because the areas in the flash have moved. The log starts again, and the probe roles and offsets stay.
 
 Later versions can come [over Wi-Fi](#updates-over-wi-fi).
 
@@ -126,7 +127,7 @@ The flash holds two versions. New firmware is on trial until the control task, t
 
 Without a smart plug, the bath doesn't need Wi-Fi: it starts, keeps its temperature and watches its limits without it. The blue light blinks fast while there is no connection, and the ESP32 keeps trying.
 
-After a restart or a power cut, a run goes on by itself. Once a minute and at every change, the ESP32 saves how far the recipe is and the average power, as an entry of the log. That spreads the writing over the log's whole 1.25 MB of flash, so nothing wears out. The recipe and the controller's settings are saved once per run. How long the board was off is only known once the time has arrived over Wi-Fi. Until then the target stays where it was, and after that the recipe is where it would have been without the interruption. If there is no time after 10 minutes, the recipe goes on from where it stopped.
+After a restart or a power cut, a run goes on by itself. Once a minute and at every change, the ESP32 saves how far the recipe is and the average power, as an entry of the log. That spreads the writing over the log's whole 1 MB of flash, so nothing wears out. The recipe and the controller's settings are saved in the settings flash before the run starts. If that fails, the run doesn't start. How long the board was off is only known once the time has arrived over Wi-Fi. Until then the target stays where it was, and after that the recipe is where it would have been without the interruption. If there is no time after 10 minutes, the recipe goes on from where it stopped.
 
 Manual mode doesn't come back after a restart: the heater stays off. A locked heater stays locked. If the board crashes 3 times within 10 minutes, the heater gets locked too. If the control task hangs for 10 seconds, a watchdog restarts the board.
 
@@ -162,9 +163,11 @@ The recipe follows the clock: a ramp starts on time even if the bath isn't there
 
 The PID is `engine/controllers/firmware_pid.cpp` in the crystal-bath-sim repository, the same file the simulator uses. `platformio.ini` names the exact commit. `bang_bang` is there too. Each run names its controller and settings; without them it gets the PID with the defaults from `lib/controllers/src/controller_list.cpp`. That file also says how to add your own controller. The settings can be changed during a run, but not the controller.
 
+Every reading in the log has 6 bytes for the controller's internal values, called `controller_data`. A table in the same file says how a controller divides them: a name, a type (`int8`, `int16`, `int32` or `float32`) and a scale for each value. The page shows the same values. A controller without a table leaves the bytes empty. If you change a table, the values of older runs can't be read any more, so save the log before you upload.
+
 ## Logging
 
-The ESP32 keeps every reading of about the last 11 hours in its own flash, whether or not anything is connected, and also through a restart or a power cut. A power cut costs at most the entry that was being written. If nobody has fetched the log for 3 hours, it keeps one reading in 10 seconds, so it lasts for more than 3 days in all.
+The ESP32 keeps every reading of about the last 9 hours in its own flash, whether or not anything is connected, and also through a restart or a power cut. A power cut costs at most the entry that was being written. If nobody has fetched the log for 3 hours, it keeps one reading in 10 seconds, so it lasts for more than 2 days in all.
 
 To save the log as a CSV file:
 
@@ -175,14 +178,18 @@ python3 tools/bath_log.py --follow
 
 The host is `http://bath.local` unless you give another one. With `--follow`, new readings are added to the file until you press Ctrl+C. If the computer sleeps or the Wi-Fi fails meanwhile, the missing readings are fetched afterwards.
 
-Times from before the clock was set over the internet are worked out afterwards; without internet since the start, they stay empty. All temperatures include the offset. If the water probe doesn't answer, `sensor_valid` is 0 and `temperature` repeats the last good reading. `log_entry.hpp` in `lib/bathcore` describes the 32 bytes of an entry.
+Times from before the clock was set over the internet are worked out afterwards; without internet since the start, they stay empty. All temperatures include the offset. If the water probe doesn't answer, `sensor_valid` is 0 and `temperature` repeats the last good reading. After the columns that are always there come the controller's values, such as `p_term`. They are empty if the ESP32 no longer knows the run or its controller has another table now.
+
+The log only has what happens over time. What describes a run is saved separately, for the last 8 runs: the controller, its settings, the recipe and the start time. `bath_log.py` prints it. If a setting is changed during a run, the log has an entry with the old and the new value.
+
+In `lib/bathcore`, `log_entry.hpp` describes the 32 bytes of an entry, and `run_record.hpp` what is saved about a run.
 
 ## Web API
 
 | Address | What it does |
 | --- | --- |
 | `GET /api/status` | Everything about this moment |
-| `GET /api/log?after=N` | All log entries after number N, 32 bytes each |
+| `GET /api/log?after=N` | A line of JSON with the log's name, the controllers' tables and the runs. Then all entries after number N, 32 bytes each |
 | `GET /api/probes`, `GET /api/restarts` | The sensors, and the last restarts |
 | `GET /api/controllers` | The controllers, and their settings with limits |
 | `GET /api/run` | The run that is going on, with its whole recipe |

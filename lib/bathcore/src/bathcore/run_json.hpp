@@ -21,16 +21,20 @@
 
 namespace bath {
 
+// The number a float was made from. The float nearest to 0.1 is 0.100000001, which is enough to be
+// above a limit of 0.1, so take the short number that was meant.
+inline double short_number(float value) {
+    char text[32];
+    std::snprintf(text, sizeof(text), "%.7g", static_cast<double>(value));
+    return std::strtod(text, nullptr);
+}
+
 // A number, or NaN if it is missing or something else.
 inline double json_number(JsonVariantConst value) {
     if (!value.is<double>()) return NAN;
     const double number = value.as<double>();
     if (number != value.as<float>()) return number;
-    // ArduinoJson keeps numbers with few digits as float, where 0.1 is 0.100000001. This is enough
-    // to be above a limit of 0.1, so take the short number that was meant.
-    char text[32];
-    std::snprintf(text, sizeof(text), "%.7g", number);
-    return std::strtod(text, nullptr);
+    return short_number(value.as<float>());  // ArduinoJson keeps few digits as float
 }
 
 namespace detail {

@@ -1,4 +1,5 @@
 // Runs on the PC: pio test -e native
+#include <bathcore/controller_data.hpp>
 #include <bathcore/flash_log.hpp>
 #include <bathcore/log_pace.hpp>
 #include <unity.h>
@@ -193,9 +194,12 @@ static void test_format_is_the_same_as_in_python() {
     entry.run = 3;
     entry.type = static_cast<std::uint8_t>(EntryType::reading);
     entry.flags = reading_flags(Mode::running, Fault::none, true) | LogEntry::kClockSet;
-    entry.set(ReadingData{to_int16(40.0625, 256), to_int16(25.5, 256), to_int16(NAN, 256),
-                          to_int16(45, 256), to_int16(0.4321, 10000),
-                          {to_int16(0.494, 1000), to_int16(-0.05, 1000), to_int16(0.01, 1000)}});
+    ReadingData data{to_int16(40.0625, 256), to_int16(25.5, 256),       to_int16(NAN, 256),
+                     to_int16(45, 256),      to_int16(0.4321, 10000), {}};
+    const bathsim::ControllerApi& pid = *find_controller("firmware_pid");
+    const double telemetry[] = {0.494, -0.05, 0.01, 7};
+    pack_controller_data(pid, data_table(pid), telemetry, data.controller_data);
+    entry.set(data);
     entry.close();
     char hex[65];
     std::uint8_t bytes[32];

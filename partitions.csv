@@ -1,10 +1,10 @@
-# Flash layout of the 4 MB board: the Arduino default, except that the web page has a smaller area
-# ("spiffs", which holds a LittleFS) and the rest of it is the log.
+# Flash layout of the 4 MB board. Unlike the Arduino default, the firmware has more room, the web page
+# ("spiffs", which holds a LittleFS) has less, and there is a log. A change needs an upload over USB.
 # Name,   Type, SubType,  Offset,   Size
 nvs,      data, nvs,      0x9000,   0x5000
 otadata,  data, ota,      0xe000,   0x2000
-app0,     app,  ota_0,    0x10000,  0x140000
-app1,     app,  ota_1,    0x150000, 0x140000
-spiffs,   data, spiffs,   0x290000, 0x20000
-log,      0x40, 0x00,     0x2B0000, 0x140000
+app0,     app,  ota_0,    0x10000,  0x160000
+app1,     app,  ota_1,    0x170000, 0x160000
+spiffs,   data, spiffs,   0x2D0000, 0x20000
+log,      0x40, 0x00,     0x2F0000, 0x100000
 coredump, data, coredump, 0x3F0000, 0x10000

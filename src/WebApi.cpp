@@ -3,8 +3,8 @@
 #include <ArduinoJson.h>
 #include <ESPAsyncWebServer.h>
 #include <LittleFS.h>
-#include <Preferences.h>
 #include <WiFi.h>
+#include <bathcore/controller_data.hpp>
 #include <bathcore/run_json.hpp>
 #include <esp_timer.h>
 #include <time.h>
@@ -14,6 +14,7 @@ static ControlTask *control;
 static ProbeBus *probes;
 static const RestartLog *restarts;
 static LogStore *logStore;
+static RunStore *runs;
 static SmartPlug *plug;
 static Alerts *alerts;
 static const Updates *updates;
@@ -52,8 +53,12 @@ static void onStatus(AsyncWebServerRequest *request) {
   const JsonObject terms = json["terms"].to<JsonObject>();
   if (s.plan) {
     const bathsim::ControllerApi &controller = *s.plan->controller;
-    for (int i = 0; i < min<int>(controller.n_telemetry, bath::BathControl::kTerms); ++i) {
-      terms[controller.telemetry_names[i]] = rounded(s.terms[i]);
+    const DataTable table = data_table(controller); // the same values as in the log
+    for (int i = 0; i < table.count; ++i) {
+      const int at = bath::telemetry_index(controller, table.fields[i]);
+      if (at >= 0 && at < bath::BathControl::kMaxTelemetry) {
+        terms[table.fields[i].name] = rounded(s.telemetry[at]);
+      }
     }
     const JsonObject run = json["run"].to<JsonObject>();
     run["number"] = s.plan->number;
@@ -195,15 +200,13 @@ static void sendPlan(AsyncWebServerRequest *request, bool sent) {
   }
 }
 
-// The next number for a run. It is never used again, also after a restart.
-static uint16_t newRunNumber() {
-  Preferences store;
-  store.begin("runs", false);
-  uint16_t number = store.getUShort("last", 0) + 1;
-  number = number == 0 ? 1 : number; // 0 means no run
-  store.putUShort("last", number);
-  store.end();
-  return number;
+// Another target or other settings for the run that is going on.
+static void sendChange(AsyncWebServerRequest *request, const bath::Plan &plan) {
+  if (runs->update(*plan)) {
+    sendPlan(request, control->change(plan));
+  } else {
+    refuse(request, 500, "Could not save the change, so the run goes on without it");
+  }
 }
 
 // POST /api/run: see run_json.hpp for what it takes.
@@ -219,14 +222,19 @@ static void onRun(AsyncWebServerRequest *request, JsonDocument &body) {
   }
   const bath::Plan current = control->status().plan;
   if (!current) {
-    plan->number = newRunNumber();
+    plan->number = runs->newNumber();
+    // Before it starts, because without its record a run can't go on after a restart.
+    if (!runs->save(*plan, logStore->newest() + 1)) {
+      refuse(request, 500, "Could not save the run, so it doesn't start. The flash may be damaged");
+      return;
+    }
     sendPlan(request, control->run(plan));
   } else if (current->recipe.is_constant() && plan->recipe.is_constant() &&
              body["controller"].isNull() && body["settings"].isNull()) {
     // Another target while it holds one: the same run goes on.
     auto changed = std::make_shared<bath::RunPlan>(*current);
     changed->recipe = plan->recipe;
-    sendPlan(request, control->change(changed));
+    sendChange(request, changed);
   } else {
     refuse(request, 409, "A run is going on. Stop it first");
   }
@@ -245,7 +253,7 @@ static void onRunSettings(AsyncWebServerRequest *request, JsonDocument &body) {
     refuse(request, 400, error.c_str());
     return;
   }
-  sendPlan(request, control->change(changed));
+  sendChange(request, changed);
 }
 
 // Checks what BathControl would refuse, to say why.
@@ -381,19 +389,38 @@ static void onSetPlug(AsyncWebServerRequest *request, JsonDocument &body) {
 
 // --- The log ---
 
-// GET /api/log?after=N: all entries after number N as they are in the flash, 32 bytes each. The
-// log's name is in the header X-Log-Name, and the numbers that exist in X-Log-Oldest and -Newest.
+// One line of JSON with everything that is needed to understand the entries from `next` on.
+static std::string logHead(uint32_t oldest, uint32_t newest, uint32_t next) {
+  JsonDocument json;
+  json["name"] = logStore->name();
+  json["oldest"] = oldest;
+  json["newest"] = newest;
+  bath::write_data_tables(json["controllers"].to<JsonArray>());
+  const JsonArray list = json["runs"].to<JsonArray>();
+  for (const bath::RunRecord &record : runs->since(next)) {
+    record.write(list.add<JsonObject>());
+  }
+  std::string text;
+  serializeJson(json, text);
+  text += '\n';
+  return text;
+}
+
+// GET /api/log?after=N: a line of JSON, see above, then all entries after number N as they are in
+// the flash, 32 bytes each.
 static void onLog(AsyncWebServerRequest *request) {
   if (!logStore->ready()) {
     request->send(503, "text/plain", "The log isn't ready");
     return;
   }
   logStore->collected();
-  // The answer is made piece by piece while it is sent, because 1.25 MB don't fit in memory.
+  // The answer is made piece by piece while it is sent, because 1 MB doesn't fit in memory.
   struct Progress {
     uint32_t next, newest;
     bath::LogEntry entry;
     size_t sent = sizeof(bath::LogEntry); // bytes of `entry` that are done
+    std::shared_ptr<const std::string> head;
+    size_t headSent = 0;
   };
   Progress progress;
   const uint32_t oldest = logStore->oldest();
@@ -402,10 +429,13 @@ static void onLog(AsyncWebServerRequest *request) {
       request->hasParam("after") ? strtoul(request->getParam("after")->value().c_str(), nullptr, 10)
                                  : 0;
   progress.next = after >= progress.newest ? progress.newest + 1 : max(after + 1, oldest);
+  progress.head = std::make_shared<const std::string>(logHead(oldest, progress.newest, progress.next));
 
   AsyncWebServerResponse *response = request->beginChunkedResponse(
       "application/octet-stream", [progress](uint8_t *buffer, size_t size, size_t) mutable {
-        size_t used = 0;
+        size_t used = min(size, progress.head->size() - progress.headSent);
+        memcpy(buffer, progress.head->data() + progress.headSent, used);
+        progress.headSent += used;
         while (used < size) {
           if (progress.sent == sizeof(progress.entry)) {
             // Skip numbers that a power cut left unused.
@@ -426,21 +456,19 @@ static void onLog(AsyncWebServerRequest *request) {
         }
         return used;
       });
-  response->addHeader("X-Log-Name", logStore->name());
-  response->addHeader("X-Log-Oldest", String(oldest));
-  response->addHeader("X-Log-Newest", String(progress.newest));
   request->send(response);
 }
 
 // --- Everything together ---
 
 void startWebApi(ControlTask &controlTask, ProbeBus &probeBus, const RestartLog &restartLog,
-                 LogStore &log, SmartPlug &smartPlug, Alerts &alertSender,
+                 LogStore &log, RunStore &runStore, SmartPlug &smartPlug, Alerts &alertSender,
                  const Updates &updater, const char *commandPassword) {
   control = &controlTask;
   probes = &probeBus;
   restarts = &restartLog;
   logStore = &log;
+  runs = &runStore;
   plug = &smartPlug;
   alerts = &alertSender;
   updates = &updater;

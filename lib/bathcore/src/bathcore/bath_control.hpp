@@ -79,7 +79,7 @@ public:
     static constexpr double kColdTime_s = 10;  // this long too cold before the hold begins
     static constexpr double kMaxManual_s = 24 * 3600.0;
     static constexpr int kMaxReadings = 8;  // between two decisions; normally there are 2
-    static constexpr int kTerms = 3;        // internal values of the controller that are reported
+    static constexpr int kMaxTelemetry = 16;  // internal values of the controller
 
     explicit BathControl(double period_s) : period_s_(period_s) {}
     ~BathControl() { forget_controller(); }
@@ -290,14 +290,13 @@ public:
     }
     // The run that is going on, or null.
     Plan plan() const { return mode_ == Mode::running ? plan_ : nullptr; }
-    double term(int i) const { return mode_ == Mode::running ? terms_[i] : 0; }
+    // The controller's internal values, in the order of its telemetry_names.
+    double telemetry(int i) const { return mode_ == Mode::running ? telemetry_[i] : 0; }
     double manual_time_left_s(double t_s) const {
         return mode_ == Mode::manual ? manual_.time_s - (t_s - manual_start_s_) : 0;
     }
 
 private:
-    static constexpr int kMaxTelemetry = 16;
-
     void enter(Mode mode) {
         mode_ = mode;
         duty_ = 0;
@@ -358,7 +357,7 @@ private:
     void start_controller(double initial_duty) {
         plan_->controller->reset(controller_, initial_duty);
         steady_duty_ = initial_duty;
-        for (double& term : terms_) term = 0;
+        for (double& value : telemetry_) value = 0;
         n_readings_ = 0;
         has_decided_ = false;
         interrupted_ = false;
@@ -388,11 +387,7 @@ private:
             lock(Fault::bad_controller);
             return 0;
         }
-        if (api.n_telemetry <= kMaxTelemetry) {
-            double all[kMaxTelemetry] = {};
-            api.telemetry(controller_, all);
-            for (int i = 0; i < kTerms; ++i) terms_[i] = all[i];
-        }
+        if (api.n_telemetry <= kMaxTelemetry) api.telemetry(controller_, telemetry_);
         const double duty = raw < 0 ? 0 : raw > 1 ? 1 : raw;
         steady_duty_ += (duty - steady_duty_) * period_s_ / 60;  // average over about a minute
         return duty;
@@ -430,7 +425,7 @@ private:
     bool interrupted_ = false;  // the heater had to be off since then
     bool plate_has_power_ = true;
     double steady_duty_ = 0;
-    double terms_[kTerms]{};
+    double telemetry_[kMaxTelemetry]{};
 };
 
 }  // namespace bath
