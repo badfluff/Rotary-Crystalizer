@@ -6,6 +6,7 @@
 #include "ProbeBus.hpp"
 #include "RestartLog.hpp"
 #include "SmartPlug.hpp"
+#include "Updates.hpp"
 
 /**
  * The addresses under /api, for the log server and the backup page, and the
@@ -15,4 +16,4 @@
  * X-Password.
  */
 void startWebApi(ControlTask &control, ProbeBus &probes, const RestartLog &restarts, LogStore &log,
-                 SmartPlug &plug, Alerts &alerts, const char *password);
+                 SmartPlug &plug, Alerts &alerts, const Updates &updates, const char *password);

@@ -26,6 +26,7 @@ The project contains the firmware, the ESP32's own web page, and a tool that sav
   - `LogStore.hpp/.cpp` - keeps every reading in the flash
   - `SmartPlug.hpp/.cpp` - keeps the hot plate's smart plug on, or cuts it
   - `Alerts.hpp/.cpp` - sends messages to your phone
+  - `Updates.hpp/.cpp` - takes new firmware over Wi-Fi, and goes back if it doesn't work
   - `WiFiLink.hpp/.cpp` - connects to the Wi-Fi without waiting for it, and answers at `bath.local`
   - `ProbeBus.hpp/.cpp` - reads all probes once per second, keeps their roles and offsets
   - `Secrets.hpp` - excluded credentials and network secrets
@@ -59,6 +60,8 @@ pio run -e esp32doit-devkit-v1 --target uploadfs
 ```
 
 The second command uploads the web UI files to LittleFS. When you update from a version without `partitions.csv`, run both once: the page's area has a new size, so the old page is erased. The probe roles and offsets stay.
+
+Later versions can come [over Wi-Fi](#updates-over-wi-fi).
 
 ### 3. Access the dashboard
 
@@ -103,6 +106,21 @@ A solid-state relay can fail stuck on, and then the firmware can't stop the heat
 Once a minute the ESP32 tells the plug to stay on for 15 more minutes. If the ESP32 or the Wi-Fi dies, or the water probe stops answering, the plug switches off by itself. If the heater gets locked, the ESP32 switches the plug off within a few seconds. While the plug is off, the heater waits and a run goes on afterwards.
 
 Everything that depends on the brand is in `carryOut` in `src/SmartPlug.cpp`.
+
+## Updates over Wi-Fi
+
+After the first upload over USB, no cable is needed. Set the environment variable `BATH_PASSWORD` to the command password, then:
+
+```bash
+pio run -e wifi --target upload
+pio run -e wifi --target uploadfs
+```
+
+In PowerShell the variable is set with `$env:BATH_PASSWORD = "..."`. The ESP32 connects back to the computer, so allow Python in the Windows firewall when it asks. From WSL this usually doesn't work, because the ESP32 can't reach it; use Windows itself.
+
+**During a run, in manual mode and in the first minute after an update, the ESP32 doesn't answer,** and PlatformIO reports "No response". Stop the run first.
+
+The flash holds two versions. New firmware is on trial until the control task, the log and the Wi-Fi have worked for 30 seconds. If it crashes or loses power before that, or doesn't manage it within 5 minutes, the ESP32 goes back to the previous version by itself. The ESP32 panel shows which version runs, and whether it went back. This doesn't protect the page's own files, but commands and updates work without the page.
 
 ## Without Wi-Fi, and after a restart
 

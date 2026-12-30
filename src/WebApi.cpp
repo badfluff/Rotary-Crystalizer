@@ -16,6 +16,7 @@ static const RestartLog *restarts;
 static LogStore *logStore;
 static SmartPlug *plug;
 static Alerts *alerts;
+static const Updates *updates;
 static const char *password;
 
 // --- Answers ---
@@ -71,6 +72,11 @@ static void onStatus(AsyncWebServerRequest *request) {
     log["oldest"] = logStore->oldest();
     log["newest"] = logStore->newest();
   }
+
+  const JsonObject firmware = json["firmware"].to<JsonObject>();
+  firmware["version"] = updates->version();
+  firmware["on_trial"] = updates->onTrial();
+  firmware["went_back"] = updates->wentBack();
 
   const Alerts::State a = alerts->state();
   const JsonObject alertState = json["alerts"].to<JsonObject>();
@@ -158,6 +164,10 @@ static void send(AsyncWebServerRequest *request, const ControlTask::Command &com
 // Heating can't start in a fault or without a water reading. Answers the request if so.
 static bool refusedToHeat(AsyncWebServerRequest *request) {
   const ControlTask::Status s = control->status();
+  if (updates->busy()) {
+    refuse(request, 503, "An update is being received");
+    return true;
+  }
   if (!s.restored && logStore->available()) {
     refuse(request, 503, "Still starting, try again in a few seconds");
     return true;
@@ -426,13 +436,14 @@ static void onLog(AsyncWebServerRequest *request) {
 
 void startWebApi(ControlTask &controlTask, ProbeBus &probeBus, const RestartLog &restartLog,
                  LogStore &log, SmartPlug &smartPlug, Alerts &alertSender,
-                 const char *commandPassword) {
+                 const Updates &updater, const char *commandPassword) {
   control = &controlTask;
   probes = &probeBus;
   restarts = &restartLog;
   logStore = &log;
   plug = &smartPlug;
   alerts = &alertSender;
+  updates = &updater;
   password = commandPassword;
 
   if (!LittleFS.begin(true)) {
