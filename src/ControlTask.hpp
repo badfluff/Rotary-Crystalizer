@@ -40,7 +40,7 @@ public:
     bath::Plan plan;      // the run that is going on, or null
     double runTime_s = 0; // how far its recipe is
     float duty = 0;
-    float terms[bath::BathControl::kTerms] = {}; // P, I and D for the PID
+    double telemetry[bath::BathControl::kMaxTelemetry] = {}; // internal values of the controller
     bool relayOn = false;
     float manualLeft_s = 0;
     bath::Hold hold = bath::Hold::none;

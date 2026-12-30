@@ -1,8 +1,7 @@
 #include "LogStore.hpp"
 
-#include <ArduinoJson.h>
 #include <Preferences.h>
-#include <bathcore/run_json.hpp>
+#include <bathcore/controller_data.hpp>
 #include <esp_random.h>
 #include <esp_timer.h>
 #include <time.h>
@@ -12,7 +11,6 @@ using bath::LogEntry;
 
 static const char *STORE = "log"; // area in the ESP32's settings flash
 static const char *NAME_KEY = "name";
-static const char *PLAN_KEY = "plan"; // the last run as JSON
 
 static constexpr uint32_t SAVE_STATE_EVERY_S = 60;
 
@@ -91,8 +89,11 @@ void LogStore::add(const ControlTask::Status &s) {
   data.room = bath::to_int16(s.roomC, 256);
   data.target = bath::to_int16(s.targetC, 256);
   data.duty = bath::to_int16(s.duty, 10000);
-  for (int i = 0; i < 3; ++i) {
-    data.terms[i] = bath::to_int16(s.terms[i], 1000);
+  memset(data.controller_data, 0, sizeof(data.controller_data));
+  if (s.plan) {
+    const bathsim::ControllerApi &controller = *s.plan->controller;
+    bath::pack_controller_data(controller, data_table(controller), s.telemetry,
+                               data.controller_data);
   }
   item.entry.set(data);
   // Signed, because someone may have fetched the log just now.
@@ -138,7 +139,7 @@ void LogStore::loop() {
   loadName();
   _newest = _log.newest();
   const bath::SavedState saved = findState();
-  _restore(saved, saved.run ? loadPlan(saved.run) : nullptr);
+  _restore(saved, saved.run ? _runs.plan(saved.run) : nullptr);
   write(_start);
   _ready = true;
   for (;;) {
@@ -156,6 +157,7 @@ void LogStore::loadName() {
   if (_log.newest() == 0 || store.getString(NAME_KEY, _name, sizeof(_name)) == 0) {
     snprintf(_name, sizeof(_name), "%08lx", (unsigned long)esp_random());
     store.putString(NAME_KEY, _name);
+    _runs.clear();
   }
   store.end();
 }
@@ -179,40 +181,6 @@ bath::SavedState LogStore::findState() {
     break;
   }
   return saved;
-}
-
-// The plan is in the settings flash, because a run can be longer than the log. Null if the saved
-// one belongs to another run.
-bath::Plan LogStore::loadPlan(uint16_t number) {
-  Preferences store;
-  store.begin(STORE, true);
-  std::string text(store.getBytesLength(PLAN_KEY), '\0');
-  store.getBytes(PLAN_KEY, text.data(), text.size());
-  store.end();
-  JsonDocument json;
-  auto plan = std::make_shared<bath::RunPlan>();
-  if (deserializeJson(json, text) || json["number"] != number ||
-      !bath::read_plan(json.as<JsonVariantConst>(), *plan).empty()) {
-    Serial.println("Could not read the plan of the last run, so it doesn't go on");
-    return nullptr;
-  }
-  plan->number = number;
-  return plan;
-}
-
-void LogStore::savePlan(const bath::RunPlan &plan) {
-  JsonDocument json;
-  bath::write_plan(plan, json.to<JsonObject>());
-  std::string text;
-  serializeJson(json, text);
-  Preferences store;
-  store.begin(STORE, false);
-  std::string old(store.getBytesLength(PLAN_KEY), '\0');
-  store.getBytes(PLAN_KEY, old.data(), old.size());
-  if (text != old && store.putBytes(PLAN_KEY, text.data(), text.size()) != text.size()) {
-    Serial.println("Could not save the plan of the run");
-  }
-  store.end();
 }
 
 void LogStore::write(LogEntry &entry) {
@@ -244,12 +212,12 @@ void LogStore::write(const Item &item) {
     write(offsets);
   }
   if (item.newPlan) {
-    writePlan(entry);
+    writeChanges(entry);
   }
   if (item.keep) {
     write(entry);
   }
-  if (item.saveState) { // after the plan, so there is always one that belongs to it
+  if (item.saveState) {
     LogEntry state;
     state.type = static_cast<uint8_t>(EntryType::state);
     state.time = entry.time;
@@ -260,41 +228,27 @@ void LogStore::write(const Item &item) {
   }
 }
 
-// Writes down everything about the run that the reading belongs to.
-void LogStore::writePlan(const LogEntry &reading) {
+// Writes down which settings of the controller were changed during the run.
+void LogStore::writeChanges(const LogEntry &reading) {
   bath::Plan plan;
   {
     std::lock_guard<std::mutex> lock(_mutex);
     plan = _plan;
   }
-  savePlan(*plan);
-  auto add = [&](EntryType type, const auto &data) {
-    LogEntry entry;
-    entry.type = static_cast<uint8_t>(type);
-    entry.time = reading.time;
-    entry.flags = reading.flags & LogEntry::kClockSet;
-    entry.run = plan->number;
-    entry.set(data);
-    write(entry);
-  };
-  bath::RunData run{};
-  strncpy(run.controller, plan->controller->name, sizeof(run.controller));
-  add(EntryType::run, run);
-  for (int i = 0; i < plan->controller->n_params; ++i) {
-    bath::SettingData setting{};
-    setting.value = plan->settings[i];
-    strncpy(setting.name, plan->controller->params[i].name, sizeof(setting.name));
-    add(EntryType::setting, setting);
+  if (_loggedPlan && _loggedPlan->number == plan->number) {
+    for (int i = 0; i < plan->controller->n_params; ++i) {
+      if (plan->settings[i] == _loggedPlan->settings[i]) {
+        continue;
+      }
+      LogEntry entry;
+      entry.type = static_cast<uint8_t>(EntryType::change);
+      entry.time = reading.time;
+      entry.flags = reading.flags & LogEntry::kClockSet;
+      entry.run = plan->number;
+      entry.set(bath::ChangeData{static_cast<float>(_loggedPlan->settings[i]),
+                                 static_cast<float>(plan->settings[i]), static_cast<uint8_t>(i)});
+      write(entry);
+    }
   }
-  bath::SettingData limit{};
-  limit.value = plan->hold_below_C;
-  memcpy(limit.name, "hold_below_C", sizeof(limit.name)); // exactly 12 letters
-  add(EntryType::setting, limit);
-  const uint16_t count = plan->recipe.size();
-  for (uint16_t i = 0; i < count; ++i) {
-    const bath::Piece &p = plan->recipe[i];
-    add(EntryType::piece,
-        bath::PieceData{i, count, static_cast<float>(p.T_C), static_cast<float>(p.rate_C_per_h),
-                        static_cast<uint32_t>(lround(p.start_s))});
-  }
+  _loggedPlan = plan;
 }

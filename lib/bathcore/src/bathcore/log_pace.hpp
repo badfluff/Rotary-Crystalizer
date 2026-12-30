@@ -6,8 +6,8 @@
 
 namespace bath {
 
-// Normally every reading is logged, and the log lasts 11 hours. After 3 hours without the log
-// server only every 10th is, so that the rest of the log lasts more than 3 days. A reading in which
+// Normally every reading is logged, and the log lasts 9 hours. After 3 hours without the log
+// server only every 10th is, so that the rest of the log lasts more than 2 days. A reading in which
 // something changed is always kept.
 class LogPace {
 public:

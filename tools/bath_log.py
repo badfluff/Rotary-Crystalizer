@@ -4,11 +4,13 @@ Usage: python tools/bath_log.py [host] [file.csv] [--follow]
 
 With --follow it goes on, and adds new readings to the file every 10 seconds until you press Ctrl+C.
 
-The log holds about the last 11 hours, also from before a restart. No browser or logger needs to have
-been running. The layout of an entry is explained in lib/bathcore/src/bathcore/log_entry.hpp.
+The log holds about the last 9 hours, also from before a restart. No browser or logger needs to have
+been running. The download begins with a line of JSON about the runs and their controllers. The layout
+of the entries after it is explained in lib/bathcore/src/bathcore/log_entry.hpp.
 """
 import argparse
 import csv
+import json
 import math
 import struct
 import sys
@@ -18,7 +20,7 @@ from datetime import datetime
 from urllib.request import urlopen
 
 ENTRY_SIZE = 32
-READING, START, CLOCK, OFFSETS, RUN, SETTING, PIECE, STATE = range(1, 9)
+READING, START, CLOCK, OFFSETS, STATE, CHANGE = 1, 2, 3, 4, 8, 9
 MODES = ('idle', 'running', 'manual', 'fault')
 FAULTS = ('none', 'too_hot', 'not_warming', 'bad_controller', 'crashes')
 HOLDS = ('none', 'by_hand', 'too_cold', 'reheating')
@@ -28,9 +30,10 @@ REASONS = {1: 'power on, reset button or upload', 3: 'restarted by the firmware'
 MISSING = -32768
 FOLLOW_S = 10
 
-COLUMNS = ('number', 'timestamp', 'temperature', 'target', 'heating_power', 'pterm', 'iterm',
-           'dterm', 'T_tote', 'T_room', 'relay_on', 'sensor_valid', 'control_mode', 'fault',
-           'restart', 'run')
+# The values of the controllers follow after these.
+COLUMNS = ('number', 'timestamp', 'temperature', 'target', 'heating_power', 'T_tote', 'T_room',
+           'relay_on', 'sensor_valid', 'control_mode', 'fault', 'restart', 'run')
+DATA_TYPES = {'int8': 'b', 'int16': 'h', 'int32': 'i', 'float32': 'f'}
 
 
 @dataclass
@@ -62,11 +65,11 @@ def decode(data):
     entry = Entry(number, seconds, boot, run, kind, bool(flags & 1))
     content = data[16:]
     if kind == READING:
-        water, tote, room, target, duty, *terms = struct.unpack('<8h', content)
+        water, tote, room, target, duty = struct.unpack('<5h', content[:10])
         entry.values = {
             'temperature': celsius(water), 'T_tote': celsius(tote), 'T_room': celsius(room),
             'target': target / 256, 'heating_power': duty / 10000,
-            'pterm': terms[0] / 1000, 'iterm': terms[1] / 1000, 'dterm': terms[2] / 1000,
+            'controller_data': content[10:],
             'relay_on': flags >> 1 & 1, 'control_mode': name(MODES, flags >> 2 & 7),
             'fault': name(FAULTS, flags >> 5 & 7),
         }
@@ -79,27 +82,18 @@ def decode(data):
     elif kind == OFFSETS:
         entry.values = dict(zip(('water', 'tote', 'room'),
                                 (v / 256 for v in struct.unpack('<3h', content[:6]))))
-    elif kind == RUN:
-        entry.values = {'controller': text(content)}
-    elif kind == SETTING:
-        entry.values = {'name': text(content[4:]), 'value': struct.unpack('<f', content[:4])[0]}
-    elif kind == PIECE:
-        entry.values = dict(zip(('index', 'count', 'T_C', 'rate_C_per_h', 'start_s'),
-                                struct.unpack('<HHffI', content)))
     elif kind == STATE:
         recipe, duty, running, fault, hold, cooling, held = struct.unpack('<IfBBBBf', content)
         entry.values = {'recipe_s': recipe, 'duty': duty, 'running': running,
                         'fault': name(FAULTS, fault), 'hold': name(HOLDS, hold),
                         'cooling': cooling, 'held_C': held}
+    elif kind == CHANGE:
+        entry.values = dict(zip(('before', 'after', 'setting'), struct.unpack('<ffB', content[:9])))
     return entry
 
 
 def celsius(value):
     return math.nan if value == MISSING else value / 256
-
-
-def text(data):
-    return data.rstrip(b'\0').decode('utf-8', errors='replace')
 
 
 def name(names, index):
@@ -112,12 +106,43 @@ def decode_all(data):
     return [decode(data[i:i + ENTRY_SIZE]) for i in range(0, len(data), ENTRY_SIZE)]
 
 
+def decode_controller_data(data, fields):
+    """The values in the 6 bytes, as the controller's table divides them. None: no number."""
+    values, at = {}, 0
+    for f in fields:
+        kind = DATA_TYPES[f['type']]
+        size = struct.calcsize(kind)
+        value, = struct.unpack('<' + kind, data[at:at + size])
+        at += size
+        missing = math.isnan(value) if kind == 'f' else value == -(1 << 8 * size - 1)
+        values[f['name']] = None if missing else value / f['scale']
+    return values
+
+
 class Converter:
     """Turns entries into CSV rows. It remembers what later entries need, so call it in order."""
 
-    def __init__(self):
+    def __init__(self, head):
         self.started = {}  # restart count -> when the board started, in seconds since 1970
         self.water = math.nan
+        self.runs = {}
+        self.tables = {}
+        self.learn(head)
+        # Fixed from the start, because a CSV file has only one header.
+        self.data_columns = list(dict.fromkeys(
+            f['name'] for c in head['controllers'] for f in c['controller_data']))
+        self.columns = [*COLUMNS, *self.data_columns]
+
+    def learn(self, head):
+        """Call with the head of each download, before its entries."""
+        self.runs.update((r['number'], r) for r in head['runs'])
+        self.tables = {(c['name'], c['layout']): c['controller_data'] for c in head['controllers']}
+
+    def controller_data(self, entry):
+        """Empty if the run isn't known, or if the firmware's table has changed since."""
+        run = self.runs.get(entry.run)
+        fields = run and self.tables.get((run['controller'], run['layout']))
+        return decode_controller_data(entry.values['controller_data'], fields or [])
 
     def set_times(self, entries):
         """Gives entries from before the clock was set their real time, where that is possible."""
@@ -140,18 +165,38 @@ class Converter:
             row = {**e.values, 'number': e.number, 'temperature': self.water,
                    'sensor_valid': int(valid), 'restart': e.boot, 'run': e.run,
                    'timestamp': datetime.fromtimestamp(e.time).isoformat() if e.clock_set else ''}
-            yield ['' if isinstance(row[c], float) and math.isnan(row[c]) else row[c]
-                   for c in COLUMNS]
+            data = self.controller_data(e)
+            yield [*('' if isinstance(row[c], float) and math.isnan(row[c]) else row[c]
+                     for c in COLUMNS), *(data.get(c) for c in self.data_columns)]
 
 
 def download(host, after=0):
-    """The log's name and its entries after that number."""
+    """What the log says about itself and its runs, and its entries after that number."""
     with urlopen(f'{host}/api/log?after={after}', timeout=30) as response:
-        return response.headers['X-Log-Name'], decode_all(response.read())
+        return split(response.read())
 
 
-def report(entries, previous):
-    """Prints the restarts and runs, and how many numbers are missing since the previous entry."""
+def split(answer):
+    head, newline, entries = answer.partition(b'\n')
+    if not newline:
+        raise ValueError('The download is incomplete')
+    return json.loads(head), decode_all(entries)
+
+
+def describe(run):
+    """A run as its record says, with the settings it has now."""
+    print(f'Run {run["number"]} with {run["controller"]}')
+    for name, value in run['settings'].items():
+        print(f'    {name} = {value:.6g}')
+    for p in run['pieces']:
+        print(f'    from {p["start_s"] / 3600:.6g} h: {p["T_C"]:.6g} °C, {p["rate_C_per_h"]:+.6g} °C/h')
+
+
+def report(entries, previous, runs, described):
+    """Prints the restarts and runs, and how many numbers are missing since the previous entry.
+
+    `described` is the set of runs that were printed before.
+    """
     for e in entries:
         if previous and e.number != previous + 1:
             print(f'{e.number - previous - 1} entries before number {e.number} are missing')
@@ -159,38 +204,44 @@ def report(entries, previous):
         if e.type == START:
             when = f'{datetime.fromtimestamp(e.time):%Y-%m-%d %H:%M:%S}' if e.clock_set else 'time unknown'
             print(f'Start {e.boot}, {when}: {e.values["reason"]}')
-        elif e.type == RUN:
-            print(f'Run {e.run} with {e.values["controller"]}')
-        elif e.type == SETTING:
-            print(f'    {e.values["name"]} = {e.values["value"]:.6g}')
-        elif e.type == PIECE:
+        if e.run and e.run not in described:
+            described.add(e.run)
+            if e.run in runs:
+                describe(runs[e.run])
+            else:
+                print(f'Run {e.run}: the ESP32 no longer knows its controller and recipe')
+        if e.type == CHANGE:
             v = e.values
-            print(f'    from {v["start_s"] / 3600:.6g} h: {v["T_C"]:.6g} °C, {v["rate_C_per_h"]:+.6g} °C/h')
+            settings = list(runs[e.run]['settings']) if e.run in runs else []
+            known = v['setting'] < len(settings)
+            label = settings[v['setting']] if known else f'setting {v["setting"] + 1}'
+            print(f'Run {e.run}: {label} changed from {v["before"]:.6g} to {v["after"]:.6g}')
     return previous
 
 
-def follow(host, log_name, last, converter, writer, file):
+def follow(host, log_name, last, converter, described, writer, file):
     """Adds new readings to the file until Ctrl+C."""
     print('Adding new readings. Press Ctrl+C to stop.')
     connected = True
     while True:
         time.sleep(FOLLOW_S)
         try:
-            new_name, entries = download(host, last)
+            head, entries = download(host, last)
         except (OSError, ValueError) as error:
             if connected:
                 print(f'No answer, trying again: {error}')
             connected = False
             continue
-        if new_name != log_name:
+        if head['name'] != log_name:
             print('The ESP32 was erased and started a new log. Start this program again.')
             return
         if not connected:
             print('Connected again')
         connected = True
+        converter.learn(head)
         writer.writerows(converter.rows(entries))
         file.flush()
-        last = report(entries, last)
+        last = report(entries, last, converter.runs, described)
 
 
 def main():
@@ -203,20 +254,22 @@ def main():
     path = args.file or f'{datetime.now():bath_%Y-%m-%d_%H-%M-%S.csv}'
 
     try:
-        log_name, entries = download(host)
+        head, entries = download(host)
     except (OSError, ValueError) as error:
         sys.exit(f'Could not download the log: {error}')
-    converter = Converter()
+    converter = Converter(head)
+    described = set()
     with open(path, 'w', newline='') as file:
         writer = csv.writer(file)
-        writer.writerow(COLUMNS)
+        writer.writerow(converter.columns)
         writer.writerows(converter.rows(entries))
         file.flush()
-        last = report(entries, 0)
-        print(f'{sum(e.type == READING for e in entries)} readings of log {log_name} saved in {path}')
+        last = report(entries, 0, converter.runs, described)
+        print(f'{sum(e.type == READING for e in entries)} '
+              f'readings of log {head["name"]} saved in {path}')
         if args.follow:
             try:
-                follow(host, log_name, last, converter, writer, file)
+                follow(host, head['name'], last, converter, described, writer, file)
             except KeyboardInterrupt:
                 print('\nStopped')
 

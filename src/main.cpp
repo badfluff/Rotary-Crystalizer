@@ -33,7 +33,8 @@ LED debugLED(DEBUG_LED_PIN);
 ProbeBus probes(ONEWIRE_PIN);
 ControlTask control(RELAY_PIN, RELAY_ACTIVE_HIGH, probes);
 RestartLog restarts;
-LogStore logStore;
+RunStore runs; // before the log, which uses it
+LogStore logStore(runs);
 SmartPlug plug;
 Alerts alerts;
 Updates updates;
@@ -77,7 +78,7 @@ void setup() {
   logStore.begin(restarts, goOn);
   wifi.begin(WIFI_SSID_STR, WIFI_PASSWORD_STR); // doesn't wait for a connection
   plug.begin(plugOrder);
-  startWebApi(control, probes, restarts, logStore, plug, alerts, updates, COMMAND_PASSWORD);
+  startWebApi(control, probes, restarts, logStore, runs, plug, alerts, updates, COMMAND_PASSWORD);
   updates.begin(COMMAND_PASSWORD);
 }
 

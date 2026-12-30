@@ -169,8 +169,8 @@ void ControlTask::onReadings() {
   status.plan = _bath.plan();
   status.runTime_s = status.plan ? _bath.recipe_time_s(now) : 0;
   status.duty = _bath.duty();
-  for (int i = 0; i < bath::BathControl::kTerms; ++i) {
-    status.terms[i] = _bath.term(i);
+  for (int i = 0; i < bath::BathControl::kMaxTelemetry; ++i) {
+    status.telemetry[i] = _bath.telemetry(i);
   }
   status.relayOn = _heater.isOn();
   status.manualLeft_s = _bath.manual_time_left_s(now);

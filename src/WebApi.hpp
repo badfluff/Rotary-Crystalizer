@@ -5,6 +5,7 @@
 #include "LogStore.hpp"
 #include "ProbeBus.hpp"
 #include "RestartLog.hpp"
+#include "RunStore.hpp"
 #include "SmartPlug.hpp"
 #include "Updates.hpp"
 
@@ -16,4 +17,5 @@
  * X-Password.
  */
 void startWebApi(ControlTask &control, ProbeBus &probes, const RestartLog &restarts, LogStore &log,
-                 SmartPlug &plug, Alerts &alerts, const Updates &updates, const char *password);
+                 RunStore &runs, SmartPlug &plug, Alerts &alerts, const Updates &updates,
+                 const char *password);
