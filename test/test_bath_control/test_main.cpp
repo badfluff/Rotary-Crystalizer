@@ -243,11 +243,12 @@ static void test_resuming_waits_for_the_clock() {
     recipe.step(40, 1);
     recipe.ramp(30, 5);
     SavedState saved;
-    saved.recipe_s = 2 * 3600;  // the target was 35
+    saved.state.recipe_s = 2 * 3600;  // the target was 35
+    saved.state.duty = 0.25;
     saved.clock = 1798500000;
     Rig rig;
     rig.water_C = 34.8;
-    TEST_ASSERT_TRUE(rig.bath.resume(rig.plan(recipe), saved.recipe_s, 0.25, rig.t));
+    TEST_ASSERT_TRUE(rig.bath.resume(rig.plan(recipe), saved.state, rig.t));
     ResumeClock resume;
     resume.start(saved, rig.t);
     double position;
@@ -266,7 +267,7 @@ static void test_resuming_waits_for_the_clock() {
 
 static void test_resuming_without_a_clock() {
     SavedState saved;
-    saved.recipe_s = 500;
+    saved.state.recipe_s = 500;
     saved.clock = 1798500000;
     ResumeClock resume;
     double position = 0;
@@ -283,9 +284,226 @@ static void test_resuming_without_a_clock() {
 static void test_a_cold_bath_does_not_resume_with_the_old_power() {
     Rig rig;
     rig.water_C = 20;
-    rig.bath.resume(rig.plan(Recipe::constant(50)), 0, 0.25, rig.t);
+    rig.bath.resume(rig.plan(Recipe::constant(50)), {0, 0.25}, rig.t);
     rig.seconds(3);
     TEST_ASSERT_EQUAL_DOUBLE(0, g_reset_duty);
+}
+
+// 40 °C for an hour, then 1 °C/h down to 30 °C.
+static Recipe growing() {
+    Recipe recipe;
+    recipe.step(40, 1);
+    recipe.ramp(30, 1);
+    return recipe;
+}
+
+// A rig whose water follows the target perfectly until the run is `hours` old.
+static void grow(Rig& rig, double hours) {
+    TEST_ASSERT_TRUE(rig.bath.run(rig.plan(growing()), rig.t));
+    rig.water_C = 40;
+    const double end = rig.t + hours * 3600;
+    while (rig.t < end) {
+        rig.water_C = rig.bath.target_C(rig.t);
+        rig.second();
+    }
+}
+
+static void expect_hold(const Rig& rig, Hold hold, double target_C) {
+    TEST_ASSERT_EQUAL_STRING(kHoldNames[static_cast<int>(hold)],
+                             kHoldNames[static_cast<int>(rig.bath.hold())]);
+    TEST_ASSERT_DOUBLE_WITHIN(0.002, target_C, rig.bath.target_C(rig.t));
+}
+
+static void test_a_cold_bath_heats_while_there_is_no_crystal() {
+    g_answer = 0.4;
+    Rig rig;
+    rig.water_C = 20;
+    rig.bath.run(rig.plan(growing()), rig.t);
+    rig.seconds(3000);
+    expect_hold(rig, Hold::none, 40);
+}
+
+static void test_too_cold_during_growth_holds() {
+    g_answer = 0.3;
+    Rig rig;
+    grow(rig, 3);
+    expect_hold(rig, Hold::none, 38);
+    rig.water_C = 37.6;
+    rig.seconds(60);
+    expect_hold(rig, Hold::none, 38 - 1.0 / 60);
+    rig.water_C = 37;
+    rig.seconds(8);
+    expect_hold(rig, Hold::none, 38 - 68.0 / 3600);
+    rig.seconds(5);
+    expect_hold(rig, Hold::too_cold, 37);
+    rig.seconds(7200);
+    expect_hold(rig, Hold::too_cold, 37);
+    // If it gets even colder, it isn't warmed up again either.
+    rig.water_C = 36;
+    rig.seconds(20);
+    expect_hold(rig, Hold::too_cold, 36);
+    TEST_ASSERT_FALSE(rig.bath.hold(rig.t));
+}
+
+static void test_going_on_skips_to_the_present_temperature() {
+    Rig rig;
+    grow(rig, 3);
+    rig.water_C = 37;
+    rig.seconds(20);
+    rig.seconds(5000);
+    TEST_ASSERT_TRUE(rig.bath.go_on(rig.t));
+    expect_hold(rig, Hold::none, 37);
+    TEST_ASSERT_DOUBLE_WITHIN(1, 4 * 3600, rig.bath.recipe_time_s(rig.t));
+    TEST_ASSERT_FALSE(rig.bath.go_on(rig.t));
+    for (int i = 0; i < 3600; ++i) {
+        rig.water_C = rig.bath.target_C(rig.t);
+        rig.second();
+    }
+    expect_hold(rig, Hold::none, 36);
+}
+
+static void test_going_on_needs_a_colder_part_of_the_recipe() {
+    Rig rig;
+    grow(rig, 3);
+    rig.water_C = 29;
+    rig.seconds(20);
+    TEST_ASSERT_FALSE(rig.bath.go_on(rig.t));
+    expect_hold(rig, Hold::too_cold, 29);
+}
+
+static void test_reheating_returns_to_the_recipe() {
+    Rig rig;
+    grow(rig, 3);
+    rig.water_C = 37;
+    rig.seconds(20);
+    TEST_ASSERT_FALSE(rig.bath.reheat(11, rig.t));
+    TEST_ASSERT_TRUE(rig.bath.reheat(2, rig.t));
+    auto follow = [&](int n) {
+        for (int i = 0; i < n; ++i) {
+            rig.water_C = rig.bath.target_C(rig.t);
+            rig.second();
+        }
+    };
+    follow(900);
+    expect_hold(rig, Hold::reheating, 37.5);
+    follow(900);
+    const double stopped_s = rig.bath.recipe_time_s(rig.t);  // a few seconds after 3 h
+    TEST_ASSERT_DOUBLE_WITHIN(30, 3 * 3600, stopped_s);
+    follow(3600);
+    TEST_ASSERT_TRUE(rig.bath.hold() == Hold::none);
+    TEST_ASSERT_DOUBLE_WITHIN(30, 4 * 3600, rig.bath.recipe_time_s(rig.t));
+    // The rule still applies.
+    rig.water_C -= 1;
+    rig.seconds(20);
+    TEST_ASSERT_TRUE(rig.bath.hold() == Hold::too_cold);
+}
+
+// 1 kg of water on a hot plate, with the real PID and rough physics.
+static void test_a_10_minute_outage_during_a_whole_run() {
+    static double settings[RunPlan::kMaxSettings];
+    const bathsim::ControllerApi& pid = *find_controller("firmware_pid");
+    for (int i = 0; i < pid.n_params; ++i) settings[i] = default_setting(pid, i);
+    Rig rig(pid, settings);
+    TEST_ASSERT_TRUE(rig.bath.run(rig.plan(growing()), rig.t));
+    double plate_C = 25;
+    auto simulate = [&](int n) {
+        for (int i = 0; i < n; ++i) {
+            const double to_water_W = 3 * (plate_C - rig.water_C);
+            plate_C += (180 * rig.bath.duty() - to_water_W - 0.3 * (plate_C - 22)) / 300;
+            rig.water_C += (to_water_W - 2.5 * (rig.water_C - 22)) / 4400;
+            const double exact_C = rig.water_C;
+            rig.water_C = std::round(exact_C * 16) / 16;  // what the probe shows
+            rig.second();
+            rig.water_C = exact_C;
+        }
+    };
+    simulate(3 * 3600);
+    expect_hold(rig, Hold::none, 38);  // no false alarm in the heat-up and the first cooling
+    TEST_ASSERT_DOUBLE_WITHIN(0.3, 38, rig.water_C);
+    rig.bath.set_plate_power(false);
+    simulate(600);
+    rig.bath.set_plate_power(true);
+    TEST_ASSERT_TRUE(rig.bath.hold() == Hold::too_cold);
+    const double held_C = rig.water_C;
+    TEST_ASSERT_TRUE(held_C < 37.3);
+    simulate(3600);
+    TEST_ASSERT_DOUBLE_WITHIN(0.5, held_C, rig.water_C);  // it wasn't heated up again
+}
+
+static void test_a_hold_by_hand() {
+    Rig rig;
+    TEST_ASSERT_FALSE(rig.bath.hold(rig.t));  // nothing is running
+    grow(rig, 3);
+    TEST_ASSERT_TRUE(rig.bath.hold(rig.t));
+    rig.seconds(5000);
+    expect_hold(rig, Hold::by_hand, 38);
+    TEST_ASSERT_TRUE(rig.bath.go_on(rig.t));
+    TEST_ASSERT_DOUBLE_WITHIN(2, 3 * 3600, rig.bath.recipe_time_s(rig.t));
+    rig.bath.stop();
+    TEST_ASSERT_TRUE(rig.run(40));
+    TEST_ASSERT_FALSE(rig.bath.hold(rig.t));  // a single target has nothing to hold
+}
+
+// The board was off, and the water fell from 38 °C to `water_C`.
+static void restart(Rig& rig, double water_C) {
+    rig.water_C = water_C;
+    rig.seconds(2);
+    TEST_ASSERT_TRUE(rig.bath.resume(rig.plan(growing()), {3 * 3600.0, 0.25, true}, rig.t));
+    rig.seconds(5);
+}
+
+static void test_a_short_outage_does_not_hold() {
+    g_answer = 0.3;
+    Rig rig;
+    restart(rig, 37.2);
+    expect_hold(rig, Hold::none, 37.2);  // until the time is known, it isn't warmed up
+    TEST_ASSERT_EQUAL_DOUBLE(0.25, g_reset_duty);
+    rig.bath.continue_recipe(3.6 * 3600, rig.t);  // the recipe is at 37.4 now
+    rig.seconds(60);
+    expect_hold(rig, Hold::none, 37.4 - 1.0 / 60);
+}
+
+static void test_a_long_outage_holds_with_the_old_power() {
+    g_answer = 0.3;
+    Rig rig;
+    restart(rig, 33);
+    rig.bath.continue_recipe(4 * 3600, rig.t);
+    rig.seconds(20);
+    expect_hold(rig, Hold::too_cold, 33);
+    TEST_ASSERT_EQUAL_DOUBLE(0.25, g_reset_duty);
+}
+
+static void test_a_hold_survives_a_restart() {
+    g_answer = 0.3;
+    Rig before;
+    grow(before, 3);
+    before.water_C = 37;
+    before.seconds(20);
+    const RunState state = before.bath.state(before.t);
+    Rig rig;
+    rig.water_C = 36.8;
+    TEST_ASSERT_TRUE(rig.bath.resume(rig.plan(growing()), state, rig.t));
+    rig.seconds(5);
+    TEST_ASSERT_FALSE(rig.bath.go_on(rig.t));  // not before the clock is known
+    rig.bath.continue_recipe(9 * 3600, rig.t);
+    rig.seconds(100);
+    expect_hold(rig, Hold::too_cold, 37);
+    TEST_ASSERT_TRUE(rig.bath.go_on(rig.t));
+    TEST_ASSERT_DOUBLE_WITHIN(1, 4 * 3600, rig.bath.recipe_time_s(rig.t));
+}
+
+static void test_the_limit_can_be_changed() {
+    Rig rig;
+    auto plan = rig.plan(growing());
+    plan->hold_below_C = 0.1;
+    TEST_ASSERT_FALSE(rig.bath.run(plan, rig.t));
+    plan->hold_below_C = 3;
+    rig.water_C = 40;
+    TEST_ASSERT_TRUE(rig.bath.run(plan, rig.t));
+    rig.seconds(3 * 3600);  // 2 °C of cooling, with water that stays at 40
+    rig.water_C = 35.5;
+    rig.seconds(20);
+    expect_hold(rig, Hold::none, 38 - 20.0 / 3600);
 }
 
 static void test_a_lock_survives_a_restart() {
@@ -460,6 +678,17 @@ int main() {
     RUN_TEST(test_resuming_waits_for_the_clock);
     RUN_TEST(test_resuming_without_a_clock);
     RUN_TEST(test_a_cold_bath_does_not_resume_with_the_old_power);
+    RUN_TEST(test_a_cold_bath_heats_while_there_is_no_crystal);
+    RUN_TEST(test_too_cold_during_growth_holds);
+    RUN_TEST(test_going_on_skips_to_the_present_temperature);
+    RUN_TEST(test_going_on_needs_a_colder_part_of_the_recipe);
+    RUN_TEST(test_reheating_returns_to_the_recipe);
+    RUN_TEST(test_a_10_minute_outage_during_a_whole_run);
+    RUN_TEST(test_a_hold_by_hand);
+    RUN_TEST(test_a_short_outage_does_not_hold);
+    RUN_TEST(test_a_long_outage_holds_with_the_old_power);
+    RUN_TEST(test_a_hold_survives_a_restart);
+    RUN_TEST(test_the_limit_can_be_changed);
     RUN_TEST(test_a_lock_survives_a_restart);
     RUN_TEST(test_no_heat_before_the_first_reading);
     RUN_TEST(test_too_hot_locks_until_reset);

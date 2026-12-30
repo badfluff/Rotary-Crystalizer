@@ -49,6 +49,7 @@ static void check_power(const char* name, const double (&settings)[RunPlan::kMax
     auto plan = std::make_shared<RunPlan>();
     plan->controller = find_controller(name);
     std::memcpy(plan->settings, settings, sizeof(settings));
+    plan->hold_below_C = 80;  // this water does whatever it wants
     TEST_ASSERT_TRUE(plan->recipe.step(40, 0.1) && plan->recipe.ramp(35, 2));
 
     BathControl bath(2);
@@ -152,6 +153,7 @@ static void test_a_written_plan_reads_back_the_same() {
         plan.controller = find_controller("firmware_pid");
         for (int j = 0; j < 6; ++j) plan.settings[j] = default_setting(*plan.controller, j);
         plan.settings[1] = 0.000023;
+        plan.hold_below_C = 0.3;
         JsonDocument json;
         write_plan(plan, json.to<JsonObject>());
         std::string text;
@@ -165,6 +167,7 @@ static void test_a_written_plan_reads_back_the_same() {
             TEST_ASSERT_DOUBLE_WITHIN(1e-5, plan.recipe.target_C(t), again.recipe.target_C(t));
         }
         TEST_ASSERT_DOUBLE_WITHIN(1e-9, plan.settings[1], again.settings[1]);
+        TEST_ASSERT_EQUAL_DOUBLE(0.3, again.hold_below_C);
     }
 }
 

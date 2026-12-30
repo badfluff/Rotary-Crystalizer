@@ -118,6 +118,9 @@ struct StateData {
     float duty;              // average power of the last minute
     std::uint8_t running;    // 1 during a run
     std::uint8_t fault;      // bath::Fault
+    std::uint8_t hold;       // bath::Hold
+    std::uint8_t cooling;    // 1 once the target has begun to fall
+    float held_C;            // the temperature during a hold
 };
 
 // Scales a number to 16 bits. Too large ones stop at the limit; NaN becomes kMissing.

@@ -1,5 +1,6 @@
 #include <Arduino.h>
 
+#include "Alerts.hpp"
 #include "ControlTask.hpp"
 #include "LED.hpp"
 #include "LogStore.hpp"
@@ -15,6 +16,10 @@
 #endif
 static_assert(sizeof(COMMAND_PASSWORD) > 8, "COMMAND_PASSWORD needs at least 8 characters");
 
+#ifndef NTFY_CHANNEL
+#define NTFY_CHANNEL "" // no alerts
+#endif
+
 // --- Hardware pins ---
 static const int RELAY_PIN = 19;   // Solid-state relay driving the hot plate
 static const int ONEWIRE_PIN = 25; // DS18B20 data line
@@ -29,6 +34,7 @@ ControlTask control(RELAY_PIN, RELAY_ACTIVE_HIGH, probes);
 RestartLog restarts;
 LogStore logStore;
 SmartPlug plug;
+Alerts alerts;
 WiFiLink wifi;
 
 // What the smart plug should do. A stuck relay heats in every mode, so the power is only cut in a
@@ -50,6 +56,11 @@ void goOn(bath::SavedState saved, const bath::Plan &plan) {
   while (!control.restore(saved, plan)) {
     delay(100);
   }
+  if (saved.run) {
+    alerts.add("The ESP32 restarted", saved.fault != bath::Fault::none ? "The run has ended."
+                                      : plan ? "The run goes on."
+                                             : "The run could not be continued.");
+  }
 }
 
 void setup() {
@@ -60,10 +71,11 @@ void setup() {
   debugLED.begin();
 
   restarts.begin();
+  alerts.begin(NTFY_CHANNEL, [] { return control.status(); }, [] { return plug.powered(); });
   logStore.begin(restarts, goOn);
   wifi.begin(WIFI_SSID_STR, WIFI_PASSWORD_STR); // doesn't wait for a connection
   plug.begin(plugOrder);
-  startWebApi(control, probes, restarts, logStore, plug, COMMAND_PASSWORD);
+  startWebApi(control, probes, restarts, logStore, plug, alerts, COMMAND_PASSWORD);
 }
 
 // Only Wi-Fi and the light. The bath doesn't depend on this.

@@ -83,6 +83,22 @@ public:
         return t_s < pieces_[0].start_s ? 0 : piece_at(t_s).rate_C_per_h;
     }
 
+    // The first time from t_s on at which the target is at or below T_C, or -1 if there is none.
+    double time_at_or_below(double T_C, double t_s) const {
+        for (int i = 0; i < n_; ++i) {
+            const bool last = i + 1 == n_;
+            if (!last && pieces_[i + 1].start_s <= t_s) continue;  // over
+            const Piece& p = pieces_[i];
+            const double from_s = std::fmax(t_s, p.start_s);
+            const double from_C = p.T_C + p.rate_C_per_h * (from_s - p.start_s) / 3600;
+            if (from_C <= T_C) return from_s;
+            if (last || p.rate_C_per_h >= 0) continue;
+            const double there_s = from_s + (T_C - from_C) / p.rate_C_per_h * 3600;
+            if (there_s < pieces_[i + 1].start_s) return there_s;
+        }
+        return -1;
+    }
+
 private:
     // The last piece always holds the final target, from end_s_ on.
     void add(const Piece& piece) { pieces_[n_++] = piece; }

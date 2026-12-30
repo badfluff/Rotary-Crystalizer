@@ -1,7 +1,7 @@
 // Going on with a run after a restart.
 #pragma once
 
-#include <bathcore/safety.hpp>
+#include <bathcore/bath_control.hpp>
 #include <cstdint>
 
 namespace bath {
@@ -11,8 +11,7 @@ namespace bath {
 struct SavedState {
     std::uint16_t run = 0;         // number of the run that is going on, 0 for none
     Fault fault = Fault::none;     // a locked heater stays locked
-    std::uint32_t recipe_s = 0;    // how far the recipe was
-    float duty = 0;                // the average power of the last minute
+    RunState state;
     std::uint32_t clock = 0;       // when this was, in seconds since 1970, or 0 if not known
 };
 
@@ -37,7 +36,7 @@ public:
         if (saved_.clock != 0 && clock == 0 && t_s - start_s_ < kPatience_s) return false;
         waiting_ = false;
         const bool known = saved_.clock != 0 && clock > saved_.clock;
-        recipe_s = saved_.recipe_s + (known ? clock - saved_.clock : 0);
+        recipe_s = saved_.state.recipe_s + (known ? clock - saved_.clock : 0);
         return true;
     }
 

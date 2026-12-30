@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Alerts.hpp"
 #include "ControlTask.hpp"
 #include "LogStore.hpp"
 #include "ProbeBus.hpp"
@@ -14,4 +15,4 @@
  * X-Password.
  */
 void startWebApi(ControlTask &control, ProbeBus &probes, const RestartLog &restarts, LogStore &log,
-                 SmartPlug &plug, const char *password);
+                 SmartPlug &plug, Alerts &alerts, const char *password);

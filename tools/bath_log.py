@@ -21,6 +21,7 @@ ENTRY_SIZE = 32
 READING, START, CLOCK, OFFSETS, RUN, SETTING, PIECE, STATE = range(1, 9)
 MODES = ('idle', 'running', 'manual', 'fault')
 FAULTS = ('none', 'too_hot', 'not_warming', 'bad_controller', 'crashes')
+HOLDS = ('none', 'by_hand', 'too_cold', 'reheating')
 # esp_reset_reason() of the ESP32
 REASONS = {1: 'power on, reset button or upload', 3: 'restarted by the firmware', 4: 'crash',
            5: 'watchdog', 6: 'watchdog', 7: 'watchdog', 9: 'supply voltage too low'}
@@ -86,9 +87,10 @@ def decode(data):
         entry.values = dict(zip(('index', 'count', 'T_C', 'rate_C_per_h', 'start_s'),
                                 struct.unpack('<HHffI', content)))
     elif kind == STATE:
-        recipe, duty, running, fault = struct.unpack('<IfBB', content[:10])
+        recipe, duty, running, fault, hold, cooling, held = struct.unpack('<IfBBBBf', content)
         entry.values = {'recipe_s': recipe, 'duty': duty, 'running': running,
-                        'fault': name(FAULTS, fault)}
+                        'fault': name(FAULTS, fault), 'hold': name(HOLDS, hold),
+                        'cooling': cooling, 'held_C': held}
     return entry
 
 

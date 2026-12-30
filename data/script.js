@@ -121,6 +121,7 @@ function showStatus(status) {
     if (status.run.waiting_for_clock) mode += '. Went on after a restart, the target waits until the ESP32 knows the time';
   }
   byId('mode').textContent = mode;
+  showHold(status);
   byId('faultPanel').hidden = status.fault === 'none';
   byId('faultText').textContent = FAULTS[status.fault] ?? '';
 
@@ -129,6 +130,7 @@ function showStatus(status) {
   else setStatus('No water reading. Check the sensors', true);
 
   showPlug(status.plug);
+  showAlerts(status.alerts);
 
   const { log } = status;
   byId('systemState').textContent = [
@@ -139,6 +141,30 @@ function showStatus(status) {
     log.ready ? `The log holds the entries ${log.oldest} to ${log.newest}.` : 'The log isn\'t ready.',
     `Started ${status.starts} times in all.`,
   ].filter(Boolean).join(' ');
+}
+
+function showHold(status) {
+  const hold = status.run?.hold ?? 'none';
+  const held = hold === 'by_hand' || hold === 'too_cold';
+  byId('holdPanel').hidden = !held;
+  byId('holdRun').hidden = held || !status.run?.end_s; // a single target has nothing to hold
+  if (hold === 'none') return;
+  const recipe = formatTemperature(status.run.recipe_C);
+  if (hold === 'reheating') {
+    byId('mode').textContent += `, reheating to ${recipe}`;
+    return;
+  }
+  const reason = hold === 'too_cold' ? 'The bath fell too far below the recipe. ' : '';
+  byId('holdText').textContent = `${reason}The bath stays at ${formatTemperature(status.target)}, the recipe stands at ${recipe}. `
+    + 'Continue goes on cooling from here. Reheat first warms up to the recipe, which dissolves a part of the crystal.';
+}
+
+function showAlerts(alerts) {
+  let text = 'On';
+  if (!alerts.configured) text = 'Off. Enter a channel in Secrets.hpp';
+  else if (alerts.waiting > 0) text += `, ${alerts.waiting} not sent yet`;
+  if (alerts.problem) text += `. ${alerts.problem}`;
+  byId('alertState').textContent = text;
 }
 
 let plugShown = false; // the field is filled in once, so nothing changes while you type
@@ -287,6 +313,11 @@ byId('startManual').addEventListener('click', () => {
   });
 });
 byId('savePlug').addEventListener('click', () => sendCommand('/api/plug', { address: byId('plugAddress').value.trim() }));
+byId('testAlert').addEventListener('click', () => sendCommand('/api/alerts/test'));
+byId('holdRun').addEventListener('click', () => sendCommand('/api/run/hold'));
+byId('continueRun').addEventListener('click', () => sendCommand('/api/run/continue'));
+byId('reheatRun').addEventListener('click', () => sendCommand('/api/run/reheat', { rate_C_per_h: fieldNumber('reheatRate') }));
+byId('endRun').addEventListener('click', () => sendCommand('/api/stop'));
 byId('stopHeater').addEventListener('click', () => sendCommand('/api/stop'));
 byId('resetFault').addEventListener('click', () => sendCommand('/api/fault/reset'));
 
