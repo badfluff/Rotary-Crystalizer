@@ -30,15 +30,27 @@ static const bathsim::ControllerApi& puppet() {
 
 // Reads the water every second and chooses the power every 2 s, like the firmware does.
 struct Rig {
-    BathControl bath;
+    const bathsim::ControllerApi& api;
+    const double* params;
+    BathControl bath{2};
     double t = 0;
     double water_C = 25;
     bool probe_answers = true;
 
     explicit Rig(const bathsim::ControllerApi& api = puppet(), const double* params = nullptr)
-        : bath(api, params, 2) {
+        : api(api), params(params) {
         seconds(2);
     }
+    std::shared_ptr<RunPlan> plan(const Recipe& recipe) const {
+        auto plan = std::make_shared<RunPlan>();
+        plan->number = 1;
+        plan->recipe = recipe;
+        plan->controller = &api;
+        for (int i = 0; i < api.n_params; ++i) plan->settings[i] = params[i];
+        return plan;
+    }
+    bool run(double target_C) { return bath.run(plan(Recipe::constant(target_C)), t); }
+    bool change(double target_C) { return bath.change(plan(Recipe::constant(target_C))); }
     void second() {
         if (probe_answers) bath.on_reading(t, t + 0.75, water_C);
         t += 1;
@@ -67,7 +79,7 @@ static void test_starts_idle_with_the_heater_off() {
 static void test_run_uses_the_controller() {
     g_answer = 0.3;
     Rig rig;
-    TEST_ASSERT_TRUE(rig.bath.run(50));
+    TEST_ASSERT_TRUE(rig.run(50));
     rig.seconds(4);
     expect(rig, Mode::running, 0.3);
     TEST_ASSERT_EQUAL_INT(2, g_readings_seen);
@@ -82,26 +94,73 @@ static void test_run_uses_the_controller() {
 static void test_targets_outside_the_limits_are_refused() {
     Rig rig;
     for (double target : {-0.1, 80.1, 500.0, double(NAN), double(INFINITY)}) {
-        TEST_ASSERT_FALSE(rig.bath.run(target));
+        TEST_ASSERT_FALSE(rig.run(target));
     }
     expect(rig, Mode::idle, 0);
-    TEST_ASSERT_TRUE(rig.bath.run(40));
-    TEST_ASSERT_FALSE(rig.bath.run(500));
-    TEST_ASSERT_EQUAL_DOUBLE(40, rig.bath.target_C());
+    TEST_ASSERT_TRUE(rig.run(40));
+    TEST_ASSERT_FALSE(rig.change(500));
+    TEST_ASSERT_EQUAL_DOUBLE(40, rig.bath.target_C(rig.t));
 }
 
 static void test_new_target_does_not_restart_the_controller() {
     Rig rig;
-    rig.bath.run(40);
+    rig.run(40);
     g_reset_duty = -1;
-    rig.bath.run(45);
+    TEST_ASSERT_TRUE(rig.change(45));
     TEST_ASSERT_EQUAL_DOUBLE(-1, g_reset_duty);
+    TEST_ASSERT_EQUAL_DOUBLE(45, rig.bath.target_C(rig.t));
+}
+
+static void test_a_run_must_end_before_the_next() {
+    Rig rig;
+    rig.run(40);
+    TEST_ASSERT_FALSE(rig.run(45));
+    auto other = rig.plan(Recipe::constant(45));
+    other->number = 2;  // meant for a run that is no longer there
+    TEST_ASSERT_FALSE(rig.bath.change(other));
+    rig.bath.stop();
+    TEST_ASSERT_NULL(rig.bath.plan().get());
+    TEST_ASSERT_FALSE(rig.change(45));
+    TEST_ASSERT_TRUE(rig.run(45));
+}
+
+static void test_the_target_follows_the_recipe() {
+    Rig rig;
+    rig.seconds(100);
+    Recipe recipe;
+    recipe.step(40, 1);
+    recipe.ramp(30, 5);
+    rig.bath.run(rig.plan(recipe), rig.t);
+    const double start = rig.t;
+    TEST_ASSERT_EQUAL_DOUBLE(40, rig.bath.target_C(start + 3599));
+    TEST_ASSERT_EQUAL_DOUBLE(35, rig.bath.target_C(start + 2 * 3600));
+    TEST_ASSERT_EQUAL_DOUBLE(30, rig.bath.target_C(start + 30 * 3600));
+    TEST_ASSERT_EQUAL_DOUBLE(3 * 3600, rig.bath.plan()->recipe.end_s());
+}
+
+static void test_new_settings_go_on_with_the_same_power() {
+    static constexpr bathsim::ParamInfo info[] = {{"gain", 1, 0, 2, "", ""}};
+    bathsim::ControllerApi api = puppet();
+    api.params = info;
+    api.n_params = 1;
+    const double gain = 1;
+    g_answer = 0.3;
+    Rig rig(api, &gain);
+    rig.run(40);
+    rig.seconds(1200);
+    auto plan = rig.plan(Recipe::constant(40));
+    plan->settings[0] = 2.5;
+    TEST_ASSERT_FALSE(rig.bath.change(plan));  // beyond the limit
+    plan = rig.plan(Recipe::constant(40));
+    plan->settings[0] = 1.5;
+    TEST_ASSERT_TRUE(rig.bath.change(plan));
+    TEST_ASSERT_DOUBLE_WITHIN(0.001, 0.3, g_reset_duty);
 }
 
 static void test_stop() {
     g_answer = 1;
     Rig rig;
-    rig.bath.run(50);
+    rig.run(50);
     rig.seconds(4);
     rig.bath.stop();
     expect(rig, Mode::idle, 0);  // at once, not at the next period
@@ -142,7 +201,7 @@ static void test_lost_water_probe_stops_the_heater_and_it_resumes() {
     g_answer = 0.4;
     Rig rig;
     rig.water_C = 49.5;
-    rig.bath.run(50);
+    rig.run(50);
     rig.seconds(600);
     rig.probe_answers = false;
     rig.seconds(9);
@@ -158,8 +217,11 @@ static void test_lost_water_probe_stops_the_heater_and_it_resumes() {
 
 static void test_no_heat_before_the_first_reading() {
     g_answer = 1;
-    BathControl bath(puppet(), nullptr, 2);
-    bath.run(50);
+    BathControl bath(2);
+    auto plan = std::make_shared<RunPlan>();
+    plan->recipe = Recipe::constant(50);
+    plan->controller = &puppet();
+    TEST_ASSERT_TRUE(bath.run(plan, 0));
     TEST_ASSERT_EQUAL_DOUBLE(0, bath.choose_duty(0));
     TEST_ASSERT_FALSE(bath.heater_allowed(0));
 }
@@ -167,7 +229,7 @@ static void test_no_heat_before_the_first_reading() {
 static void test_too_hot_locks_until_reset() {
     g_answer = 1;
     Rig rig;
-    rig.bath.run(80);
+    rig.run(80);
     rig.seconds(4);
     rig.water_C = 85.0625;
     rig.second();
@@ -176,12 +238,12 @@ static void test_too_hot_locks_until_reset() {
     rig.water_C = 60;
     rig.seconds(10);
     rig.bath.stop();
-    TEST_ASSERT_FALSE(rig.bath.run(50));
+    TEST_ASSERT_FALSE(rig.run(50));
     TEST_ASSERT_FALSE(rig.bath.manual({0.1, 50, 60}, rig.t));
     expect(rig, Mode::fault, 0);
     rig.bath.reset_fault();
     expect(rig, Mode::idle, 0);
-    TEST_ASSERT_TRUE(rig.bath.run(50));
+    TEST_ASSERT_TRUE(rig.run(50));
 }
 
 static void test_not_warming_locks() {
@@ -213,7 +275,7 @@ static void test_less_than_half_power_never_counts_as_not_warming() {
 
 static void test_bad_controller_locks() {
     Rig rig;
-    rig.bath.run(50);
+    rig.run(50);
     g_answer = NAN;
     rig.seconds(3);
     expect(rig, Mode::fault, 0);
@@ -223,11 +285,11 @@ static void test_bad_controller_locks() {
 static void test_changing_the_water_probe_stops_the_bath() {
     g_answer = 1;
     Rig rig;
-    rig.bath.run(50);
+    rig.run(50);
     rig.seconds(4);
     rig.bath.water_probe_changed();
     expect(rig, Mode::idle, 0);
-    TEST_ASSERT_TRUE(rig.bath.run(50));
+    TEST_ASSERT_TRUE(rig.run(50));
     TEST_ASSERT_FALSE(rig.bath.heater_allowed(rig.t));  // not before the new probe has answered
 }
 
@@ -246,16 +308,18 @@ struct Bath {
     }
 };
 
-// Kp, Ki, Kd rising, Kd falling, slope window, integral band. The same as PID_SETTINGS in main.cpp.
-// Kp times the band must be more than the power that holds the target (29% at 80 °C). Otherwise the
-// water stops warming before it reaches the band, and the integral never starts.
-static const double kDefaultPid[] = {0.1, 0.0001, 30, 10, 30, 3};
+// The settings from controller_list.cpp.
+static const double* default_pid() {
+    static double settings[6];
+    for (int i = 0; i < 6; ++i) settings[i] = default_setting(*find_controller("firmware_pid"), i);
+    return settings;
+}
 
 static void expect_holds(double target, const double* params) {
     Rig rig(*find_controller("firmware_pid"), params);
     Bath bath;
     rig.water_C = 21;
-    rig.bath.run(target);
+    rig.run(target);
     bool always_running = true;
     for (int i = 0; i < 8 * 3600; ++i) {
         rig.water_C = bath.second(rig.bath.duty());
@@ -267,15 +331,15 @@ static void expect_holds(double target, const double* params) {
 }
 
 static void test_pid_holds_its_target_without_a_false_alarm() {
-    expect_holds(35, kDefaultPid);
-    expect_holds(45, kDefaultPid);
-    expect_holds(60, kDefaultPid);
-    expect_holds(80, kDefaultPid);
+    expect_holds(35, default_pid());
+    expect_holds(45, default_pid());
+    expect_holds(60, default_pid());
+    expect_holds(80, default_pid());
 }
 
 static void test_probe_that_fell_out_is_noticed() {
-    Rig rig(*find_controller("firmware_pid"), kDefaultPid);
-    rig.bath.run(55);
+    Rig rig(*find_controller("firmware_pid"), default_pid());
+    rig.run(55);
     rig.water_C = 24;  // reads the tote air from now on
     rig.seconds(11 * 60);
     TEST_ASSERT_TRUE(rig.bath.fault() == Fault::not_warming);
@@ -285,10 +349,16 @@ static void test_controller_list() {
     TEST_ASSERT_NOT_NULL(find_controller("firmware_pid"));
     TEST_ASSERT_NOT_NULL(find_controller("bang_bang"));
     TEST_ASSERT_NULL(find_controller("nothing"));
+    TEST_ASSERT_EQUAL_DOUBLE(0.1, default_setting(*find_controller("firmware_pid"), 0));
+    TEST_ASSERT_EQUAL_DOUBLE(0.5, default_setting(*find_controller("bang_bang"), 0));
     for (int i = 0; i < controller_count(); ++i) {
         const bathsim::ControllerApi& api = controller_at(i);
         TEST_ASSERT_EQUAL_PTR(&api, find_controller(api.name));  // no name twice
-        TEST_ASSERT_LESS_OR_EQUAL_INT(16, api.n_params);
+        RunPlan plan;
+        plan.recipe = Recipe::constant(40);
+        plan.controller = &api;
+        for (int j = 0; j < api.n_params; ++j) plan.settings[j] = default_setting(api, j);
+        TEST_ASSERT_TRUE(plan.is_valid());
     }
 }
 
@@ -298,6 +368,9 @@ int main() {
     RUN_TEST(test_run_uses_the_controller);
     RUN_TEST(test_targets_outside_the_limits_are_refused);
     RUN_TEST(test_new_target_does_not_restart_the_controller);
+    RUN_TEST(test_a_run_must_end_before_the_next);
+    RUN_TEST(test_the_target_follows_the_recipe);
+    RUN_TEST(test_new_settings_go_on_with_the_same_power);
     RUN_TEST(test_stop);
     RUN_TEST(test_manual_power_and_time_limit);
     RUN_TEST(test_manual_temperature_limit);

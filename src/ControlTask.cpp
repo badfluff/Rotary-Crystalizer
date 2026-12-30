@@ -7,10 +7,8 @@ using bath::Role;
 // Seconds since start. 64 bits, so it doesn't start again at 0 like millis().
 static double seconds() { return esp_timer_get_time() / 1e6; }
 
-ControlTask::ControlTask(int relayPin, bool relayActiveHigh, ProbeBus &probes,
-                         const bathsim::ControllerApi &controller, const double *settings)
-    : _controller(controller), _probes(probes), _heater(relayPin, PERIOD_MS, relayActiveHigh),
-      _bath(controller, settings, PERIOD_MS / 1000.0) {}
+ControlTask::ControlTask(int relayPin, bool relayActiveHigh, ProbeBus &probes)
+    : _probes(probes), _heater(relayPin, PERIOD_MS, relayActiveHigh) {}
 
 void ControlTask::begin() {
   _heater.begin();
@@ -26,6 +24,14 @@ void ControlTask::begin() {
 
 bool ControlTask::send(const Command &command) {
   return _commands && xQueueSend(_commands, &command, 0) == pdTRUE;
+}
+
+bool ControlTask::sendPlan(Command::Type type, const bath::Plan &plan) {
+  {
+    std::lock_guard<std::mutex> lock(_mutex);
+    _nextPlan = plan;
+  }
+  return send({type, {}});
 }
 
 ControlTask::Status ControlTask::status() {
@@ -62,9 +68,17 @@ void ControlTask::switchRelay() {
 }
 
 void ControlTask::handle(const Command &command) {
+  bath::Plan plan;
+  if (command.type == Command::run || command.type == Command::change) {
+    std::lock_guard<std::mutex> lock(_mutex);
+    plan = _nextPlan;
+  }
   switch (command.type) {
   case Command::run:
-    _bath.run(command.target_C);
+    _bath.run(plan, seconds());
+    break;
+  case Command::change:
+    _bath.change(plan);
     break;
   case Command::manual:
     _bath.manual(command.limits, seconds());
@@ -102,7 +116,9 @@ void ControlTask::onReadings() {
   status.offsetsC[0] = water.offsetC;
   status.offsetsC[1] = tote.offsetC;
   status.offsetsC[2] = room.offsetC;
-  status.targetC = _bath.target_C();
+  status.targetC = _bath.target_C(now);
+  status.plan = _bath.plan();
+  status.runTime_s = status.plan ? _bath.recipe_time_s(now) : 0;
   status.duty = _bath.duty();
   for (int i = 0; i < bath::BathControl::kTerms; ++i) {
     status.terms[i] = _bath.term(i);

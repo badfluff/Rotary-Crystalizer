@@ -3,7 +3,9 @@
 #include <ArduinoJson.h>
 #include <ESPAsyncWebServer.h>
 #include <LittleFS.h>
+#include <Preferences.h>
 #include <WiFi.h>
+#include <bathcore/run_json.hpp>
 #include <esp_timer.h>
 #include <time.h>
 
@@ -44,11 +46,17 @@ static void onStatus(AsyncWebServerRequest *request) {
   json["fault"] = bath::kFaultNames[static_cast<int>(s.fault)];
   json["manual_left_s"] = round(s.manualLeft_s);
 
-  const bathsim::ControllerApi &controller = control->controller();
-  json["controller"] = controller.name;
   const JsonObject terms = json["terms"].to<JsonObject>();
-  for (int i = 0; i < min<int>(controller.n_telemetry, bath::BathControl::kTerms); ++i) {
-    terms[controller.telemetry_names[i]] = rounded(s.terms[i]);
+  if (s.plan) {
+    const bathsim::ControllerApi &controller = *s.plan->controller;
+    for (int i = 0; i < min<int>(controller.n_telemetry, bath::BathControl::kTerms); ++i) {
+      terms[controller.telemetry_names[i]] = rounded(s.terms[i]);
+    }
+    const JsonObject run = json["run"].to<JsonObject>();
+    run["number"] = s.plan->number;
+    run["controller"] = controller.name;
+    run["time_s"] = round(s.runTime_s);
+    run["end_s"] = round(s.plan->recipe.end_s()); // 0 for a single target
   }
 
   const JsonObject log = json["log"].to<JsonObject>();
@@ -126,9 +134,6 @@ static void send(AsyncWebServerRequest *request, const ControlTask::Command &com
   }
 }
 
-// A number, or NaN if it is missing or something else.
-static double number(JsonVariantConst value) { return value.is<double>() ? value.as<double>() : NAN; }
-
 // Heating can't start in a fault or without a water reading. Answers the request if so.
 static bool refusedToHeat(AsyncWebServerRequest *request) {
   const ControlTask::Status s = control->status();
@@ -143,26 +148,109 @@ static bool refusedToHeat(AsyncWebServerRequest *request) {
   return false;
 }
 
-// POST /api/run {"target": 45}
-static void onRun(AsyncWebServerRequest *request, JsonDocument &body) {
-  const double target = number(body["target"]);
-  if (!bath::BathControl::target_ok(target)) {
-    refuse(request, 400, "The target must be a number from 0 to 80 C");
-  } else if (!refusedToHeat(request)) {
-    send(request, {ControlTask::Command::run, target, {}});
+static void sendPlan(AsyncWebServerRequest *request, bool sent) {
+  if (sent) {
+    request->send(200, "text/plain", "OK");
+  } else {
+    refuse(request, 503, "Busy, try again");
   }
+}
+
+// The next number for a run. It is never used again, also after a restart.
+static uint16_t newRunNumber() {
+  Preferences store;
+  store.begin("runs", false);
+  uint16_t number = store.getUShort("last", 0) + 1;
+  number = number == 0 ? 1 : number; // 0 means no run
+  store.putUShort("last", number);
+  store.end();
+  return number;
+}
+
+// POST /api/run: see run_json.hpp for what it takes.
+static void onRun(AsyncWebServerRequest *request, JsonDocument &body) {
+  auto plan = std::make_shared<bath::RunPlan>();
+  const std::string error = bath::read_plan(body.as<JsonVariantConst>(), *plan);
+  if (!error.empty()) {
+    refuse(request, 400, error.c_str());
+    return;
+  }
+  if (refusedToHeat(request)) {
+    return;
+  }
+  const bath::Plan current = control->status().plan;
+  if (!current) {
+    plan->number = newRunNumber();
+    sendPlan(request, control->run(plan));
+  } else if (current->recipe.is_constant() && plan->recipe.is_constant() &&
+             body["controller"].isNull() && body["settings"].isNull()) {
+    // Another target while it holds one: the same run goes on.
+    auto changed = std::make_shared<bath::RunPlan>(*current);
+    changed->recipe = plan->recipe;
+    sendPlan(request, control->change(changed));
+  } else {
+    refuse(request, 409, "A run is going on. Stop it first");
+  }
+}
+
+// POST /api/run/settings {"Kp": 0.2}: for the run that is going on
+static void onRunSettings(AsyncWebServerRequest *request, JsonDocument &body) {
+  const bath::Plan current = control->status().plan;
+  if (!current) {
+    refuse(request, 409, "There is no run");
+    return;
+  }
+  auto changed = std::make_shared<bath::RunPlan>(*current);
+  const std::string error = bath::read_settings(body.as<JsonVariantConst>(), *changed);
+  if (!error.empty()) {
+    refuse(request, 400, error.c_str());
+    return;
+  }
+  sendPlan(request, control->change(changed));
+}
+
+// GET /api/run: the whole run that is going on, or null
+static void onGetRun(AsyncWebServerRequest *request) {
+  JsonDocument json;
+  if (const bath::Plan plan = control->status().plan) {
+    bath::write_plan(*plan, json.to<JsonObject>());
+  }
+  sendJson(request, json);
+}
+
+// GET /api/controllers: every controller with its settings
+static void onControllers(AsyncWebServerRequest *request) {
+  JsonDocument json;
+  for (int i = 0; i < controller_count(); ++i) {
+    const bathsim::ControllerApi &controller = controller_at(i);
+    const JsonObject entry = json.add<JsonObject>();
+    entry["name"] = controller.name;
+    entry["doc"] = controller.doc;
+    const JsonArray settings = entry["settings"].to<JsonArray>();
+    for (int j = 0; j < controller.n_params; ++j) {
+      const bathsim::ParamInfo &info = controller.params[j];
+      const JsonObject setting = settings.add<JsonObject>();
+      setting["name"] = info.name;
+      setting["default"] = default_setting(controller, j);
+      setting["min"] = info.min;
+      setting["max"] = info.max;
+      setting["unit"] = info.unit;
+      setting["doc"] = info.doc;
+    }
+  }
+  sendJson(request, json);
 }
 
 // POST /api/manual {"power": 0.5, "max_temperature": 60, "minutes": 30}
 static void onManual(AsyncWebServerRequest *request, JsonDocument &body) {
   bath::ManualSettings limits;
-  limits.duty = number(body["power"]);
-  limits.max_C = number(body["max_temperature"]);
-  limits.time_s = number(body["minutes"]) * 60;
+  limits.duty = bath::json_number(body["power"]);
+  limits.max_C = bath::json_number(body["max_temperature"]);
+  limits.time_s = bath::json_number(body["minutes"]) * 60;
   if (!bath::BathControl::manual_ok(limits)) {
     refuse(request, 400, "Allowed: power 0 to 100 %, up to 80 C, up to 1440 minutes. All are needed");
   } else if (!refusedToHeat(request)) {
-    send(request, {ControlTask::Command::manual, 0, limits});
+    send(request, {ControlTask::Command::manual, limits});
   }
 }
 
@@ -180,7 +268,7 @@ static void onSetProbe(AsyncWebServerRequest *request, JsonDocument &body) {
   }
   bath::Role role;
   if (!bath::parse_role(body["role"] | "", role) ||
-      !probes->assign(address, role, number(body["offset"]))) {
+      !probes->assign(address, role, bath::json_number(body["offset"]))) {
     refuse(request, 400, "Unknown role, or the offset isn't a number from -5 to 5 C");
     return;
   }
@@ -261,13 +349,16 @@ void startWebApi(ControlTask &controlTask, ProbeBus &probeBus, const RestartLog 
   server.on("/api/restarts", HTTP_GET, [](AsyncWebServerRequest *request) {
     request->send(200, "application/json", restarts->json());
   });
+  server.on("/api/controllers", HTTP_GET, onControllers);
+  server.on("/api/run", HTTP_GET, onGetRun);
+  onPost("/api/run/settings", onRunSettings); // before /api/run, which would take it too
   onPost("/api/run", onRun);
   onPost("/api/manual", onManual);
   onPost("/api/stop", [](AsyncWebServerRequest *request, JsonDocument &) {
-    send(request, {ControlTask::Command::stop, 0, {}});
+    send(request, {ControlTask::Command::stop, {}});
   });
   onPost("/api/fault/reset", [](AsyncWebServerRequest *request, JsonDocument &) {
-    send(request, {ControlTask::Command::resetFault, 0, {}});
+    send(request, {ControlTask::Command::resetFault, {}});
   });
   onPost("/api/probes", onSetProbe);
 

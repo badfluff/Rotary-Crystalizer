@@ -6,6 +6,7 @@
 #include <esp_partition.h>
 
 #include <atomic>
+#include <mutex>
 
 #include "ControlTask.hpp"
 #include "RestartLog.hpp"
@@ -54,12 +55,14 @@ private:
     int16_t offsets[bath::kRoles];
     uint32_t uptime_s;
     bool keep;
+    bool newPlan; // take it from _plan
   };
 
   void loop();
   void loadName();
   void write(bath::LogEntry &entry);
   void write(const Item &item);
+  void writePlan(const bath::LogEntry &reading);
 
   Partition _partition;
   bath::FlashLog<Partition> _log{_partition};
@@ -71,7 +74,13 @@ private:
   std::atomic<uint32_t> _newest{0};
   std::atomic<uint32_t> _collectedAt_s{0};
 
-  bath::LogPace _pace; // used by the control task only
+  // Used by the control task only.
+  bath::LogPace _pace;
+  bath::Plan _lastPlan;
+
+  // From the control task to the log task.
+  std::mutex _mutex;
+  bath::Plan _plan;
 
   // Used by the log task only.
   bool _clockLogged = false;

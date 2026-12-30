@@ -6,7 +6,7 @@ const SENSOR_REFRESH_MS = 2000;
 const RESTART_REFRESH_MS = 60000;
 const NO_ANSWER_MS = 5000;
 
-const MODES = { idle: 'Off', running: 'Holding the target', manual: 'Manual', fault: 'Locked' };
+const MODES = { idle: 'Off', running: 'Running', manual: 'Manual', fault: 'Locked' };
 const FAULTS = {
   too_hot: 'The water was hotter than 85 °C.',
   not_warming: 'The heater ran at 50% or more for 10 minutes and the water warmed by less than 1 °C. Check that the water probe is in the water and the hot plate is on.',
@@ -113,6 +113,11 @@ function showStatus(status) {
 
   let mode = MODES[status.control_mode] ?? status.control_mode;
   if (status.control_mode === 'manual') mode += `, ${Math.ceil(status.manual_left_s / 60)} min left`;
+  if (status.run) {
+    const { number, controller, time_s: time, end_s: end } = status.run;
+    mode += `, run ${number} with ${controller}`;
+    if (end > 0) mode += time < end ? `, ${formatDuration(time)} of ${formatDuration(end)}` : ', recipe finished';
+  }
   byId('mode').textContent = mode;
   byId('faultPanel').hidden = status.fault === 'none';
   byId('faultText').textContent = FAULTS[status.fault] ?? '';

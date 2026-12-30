@@ -19,7 +19,7 @@ The project contains the firmware, the ESP32's own web page, and a tool that sav
 - `platformio.ini` - PlatformIO configuration for `esp32doit-devkit-v1`
 - `partitions.csv` - how the ESP32's flash is divided
 - `src/` - Firmware source code
-  - `main.cpp` - pins, PID settings, start-up
+  - `main.cpp` - pins and start-up
   - `ControlTask.hpp/.cpp` - reads the probes, chooses the power and switches the relay in its own task
   - `WebApi.hpp/.cpp` - the page and the addresses under `/api`
   - `RestartLog.hpp/.cpp` - remembers why the board restarted
@@ -36,6 +36,7 @@ The project contains the firmware, the ESP32's own web page, and a tool that sav
   - `style.css` - dashboard styling
   - `script.js` - live values and commands
 - `tools/bath_log.py` - saves the ESP32's own log as CSV
+- `tools/start_run.py` - starts a run from a simulator scenario file
 - `analyze/` - analysis tools and logs
 
 ## Setup
@@ -97,9 +98,19 @@ The bath doesn't need Wi-Fi: it starts, keeps its temperature and watches its li
 
 The ESP32 panel on the page lists the last 10 restarts with their reason, how long the board had been running and its lowest free memory. After a crash these are exact to the second. After a power cut they come from a note that is saved every 10 minutes. The chip can't tell a power cut from the reset button or an upload.
 
+## Recipes
+
+A run follows one temperature, or a recipe of steps, ramps and holds with the same meaning as in the simulator. To start one from a simulator scenario file:
+
+```bash
+python3 tools/start_run.py path/to/scenario.toml [host]
+```
+
+The recipe follows the clock: a ramp starts on time even if the bath isn't there yet. After its end, the last temperature holds until you press Stop. A recipe can have 64 segments and take 2000 hours. Curves that the segments can't describe can be given as points, see `run_json.hpp`.
+
 ## Controllers
 
-The PID is `engine/controllers/firmware_pid.cpp` in the crystal-bath-sim repository, the same file the simulator uses. `platformio.ini` names the exact commit. To add your own, see `lib/controllers/src/controller_list.cpp`.
+The PID is `engine/controllers/firmware_pid.cpp` in the crystal-bath-sim repository, the same file the simulator uses. `platformio.ini` names the exact commit. `bang_bang` is there too. Each run names its controller and settings; without them it gets the PID with the defaults from `lib/controllers/src/controller_list.cpp`. That file also says how to add your own controller. The settings can be changed during a run, but not the controller.
 
 ## Logging
 
@@ -123,7 +134,10 @@ Times from before the clock was set over the internet are worked out afterwards;
 | `GET /api/status` | Everything about this moment |
 | `GET /api/log?after=N` | All log entries after number N, 32 bytes each |
 | `GET /api/probes`, `GET /api/restarts` | The sensors, and the last restarts |
-| `POST /api/run` | `{"target": 45}` |
+| `GET /api/controllers` | The controllers, and their settings with limits |
+| `GET /api/run` | The run that is going on, with its whole recipe |
+| `POST /api/run` | `{"target": 45}` or a recipe, and the controller. See `run_json.hpp` |
+| `POST /api/run/settings` | `{"Kp": 0.12}`, for the run that is going on |
 | `POST /api/manual` | `{"power": 0.5, "max_temperature": 60, "minutes": 30}` |
 | `POST /api/stop`, `POST /api/fault/reset` | Heater off, and unlock the heater after a fault |
 | `POST /api/probes` | `{"address": "28...", "role": "water", "offset": 0.1}` |
@@ -143,7 +157,6 @@ The PID controller is tuned for a hot-plate/water system with a relatively slow 
 ## Notes
 
 - `src/Secrets.hpp` is intentionally ignored by Git; do not commit your Wi-Fi credentials.
-- The current implementation uses a direct target error model with no setpoint ramp.
 
 ## Development
 
@@ -151,7 +164,7 @@ The PID controller is tuned for a hot-plate/water system with a relatively slow 
 - GitHub runs those tests and a full build for every pull request, and reports the firmware size
 - All library versions are fixed in `platformio.ini`; change them there
 - Add new web UI features in `data/script.js` and `data/index.html`
-- Tune the PID in `src/main.cpp` (`PID_SETTINGS`). Try new values in the simulator first
+- Tune the PID in `lib/controllers/src/controller_list.cpp`. Try new values in the simulator first
 
 ## License
 
