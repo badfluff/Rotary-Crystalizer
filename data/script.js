@@ -126,6 +126,8 @@ function showStatus(status) {
   if (status.sensor_valid) setStatus('Live');
   else setStatus('No water reading. Check the sensors', true);
 
+  showPlug(status.plug);
+
   const { log } = status;
   byId('systemState').textContent = [
     `Running for ${formatDuration(status.uptime_s)}.`,
@@ -135,6 +137,21 @@ function showStatus(status) {
     log.ready ? `The log holds the entries ${log.oldest} to ${log.newest}.` : 'The log isn\'t ready.',
     `Started ${status.starts} times in all.`,
   ].filter(Boolean).join(' ');
+}
+
+let plugShown = false; // the field is filled in once, so nothing changes while you type
+
+function showPlug(plug) {
+  if (!plugShown) byId('plugAddress').value = plug?.address ?? '';
+  plugShown = true;
+  let text = 'No plug';
+  if (plug) {
+    text = plug.powered ? 'The hot plate has power' : 'The hot plate has no power';
+    if (plug.watts !== null) text += `, ${plug.watts.toFixed(1)} W`;
+    if (plug.since_answer_s !== null) text += `. Last confirmed ${formatDuration(plug.since_answer_s)} ago`;
+    if (plug.problem) text += `. ${plug.problem}`;
+  }
+  byId('plugState').textContent = text;
 }
 
 const refreshStatus = () => get('/api/status')
@@ -267,6 +284,7 @@ byId('startManual').addEventListener('click', () => {
     minutes: fieldNumber('manualMinutes'),
   });
 });
+byId('savePlug').addEventListener('click', () => sendCommand('/api/plug', { address: byId('plugAddress').value.trim() }));
 byId('stopHeater').addEventListener('click', () => sendCommand('/api/stop'));
 byId('resetFault').addEventListener('click', () => sendCommand('/api/fault/reset'));
 

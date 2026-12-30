@@ -14,6 +14,7 @@ static ControlTask *control;
 static ProbeBus *probes;
 static const RestartLog *restarts;
 static LogStore *logStore;
+static SmartPlug *plug;
 static const char *password;
 
 // --- Answers ---
@@ -65,6 +66,16 @@ static void onStatus(AsyncWebServerRequest *request) {
     log["name"] = logStore->name();
     log["oldest"] = logStore->oldest();
     log["newest"] = logStore->newest();
+  }
+
+  const SmartPlug::State p = plug->state();
+  if (!p.address.isEmpty()) {
+    const JsonObject entry = json["plug"].to<JsonObject>();
+    entry["address"] = p.address;
+    entry["powered"] = p.powered;
+    entry["watts"] = rounded(p.watts);
+    entry["since_answer_s"] = isfinite(p.sinceAnswer_s) ? round(p.sinceAnswer_s) : NAN;
+    entry["problem"] = p.problem;
   }
 
   const time_t now = time(nullptr);
@@ -139,6 +150,10 @@ static bool refusedToHeat(AsyncWebServerRequest *request) {
   const ControlTask::Status s = control->status();
   if (s.mode == bath::Mode::fault) {
     refuse(request, 409, "The heater is locked. Reset the fault first");
+    return true;
+  }
+  if (!plug->powered()) {
+    refuse(request, 409, "The smart plug doesn't answer or is off");
     return true;
   }
   if (!s.waterValid) {
@@ -275,6 +290,15 @@ static void onSetProbe(AsyncWebServerRequest *request, JsonDocument &body) {
   request->send(200, "text/plain", "OK");
 }
 
+// POST /api/plug {"address": "192.168.1.50"}, or "" for no plug
+static void onSetPlug(AsyncWebServerRequest *request, JsonDocument &body) {
+  if (!body["address"].is<const char *>() || !plug->setAddress(body["address"].as<String>())) {
+    refuse(request, 400, "The address must be an IP address or a name, without http://");
+    return;
+  }
+  request->send(200, "text/plain", "OK");
+}
+
 // --- The log ---
 
 // GET /api/log?after=N: all entries after number N as they are in the flash, 32 bytes each. The
@@ -331,11 +355,12 @@ static void onLog(AsyncWebServerRequest *request) {
 // --- Everything together ---
 
 void startWebApi(ControlTask &controlTask, ProbeBus &probeBus, const RestartLog &restartLog,
-                 LogStore &log, const char *commandPassword) {
+                 LogStore &log, SmartPlug &smartPlug, const char *commandPassword) {
   control = &controlTask;
   probes = &probeBus;
   restarts = &restartLog;
   logStore = &log;
+  plug = &smartPlug;
   password = commandPassword;
 
   if (!LittleFS.begin(true)) {
@@ -361,6 +386,7 @@ void startWebApi(ControlTask &controlTask, ProbeBus &probeBus, const RestartLog 
     send(request, {ControlTask::Command::resetFault, {}});
   });
   onPost("/api/probes", onSetProbe);
+  onPost("/api/plug", onSetPlug);
 
   server.serveStatic("/", LittleFS, "/").setDefaultFile("index.html"); // last: any other GET
   server.begin();

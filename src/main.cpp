@@ -6,6 +6,7 @@
 #include "ProbeBus.hpp"
 #include "RestartLog.hpp"
 #include "Secrets.hpp"
+#include "SmartPlug.hpp"
 #include "WebApi.hpp"
 #include "WiFiLink.hpp"
 
@@ -27,18 +28,32 @@ ProbeBus probes(ONEWIRE_PIN);
 ControlTask control(RELAY_PIN, RELAY_ACTIVE_HIGH, probes);
 RestartLog restarts;
 LogStore logStore;
+SmartPlug plug;
 WiFiLink wifi;
+
+// What the smart plug should do. A stuck relay heats in every mode, so the power is only cut in a
+// fault. In idle mode it stays on for the stirrer.
+bath::PlugOrder plugOrder() {
+  const ControlTask::Status status = control.status();
+  if (status.mode == bath::Mode::fault) {
+    return bath::PlugOrder::off;
+  }
+  // Without the water probe nobody would notice overheating, so let the countdown run out.
+  return status.waterValid ? bath::PlugOrder::on : bath::PlugOrder::none;
+}
 
 void setup() {
   Serial.begin(115200);
   control.onStatus([](const ControlTask::Status &status) { logStore.add(status); });
+  control.platePower([] { return plug.powered(); });
   control.begin(); // turns the relay off, then controls the bath in its own task
   debugLED.begin();
 
   restarts.begin();
   logStore.begin(restarts);
   wifi.begin(WIFI_SSID_STR, WIFI_PASSWORD_STR); // doesn't wait for a connection
-  startWebApi(control, probes, restarts, logStore, COMMAND_PASSWORD);
+  plug.begin(plugOrder);
+  startWebApi(control, probes, restarts, logStore, plug, COMMAND_PASSWORD);
 }
 
 // Only Wi-Fi and the light. The bath doesn't depend on this.

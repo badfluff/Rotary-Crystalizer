@@ -90,6 +90,18 @@
 
             <section class="panel probes-panel">
                 <div>
+                    <h2>Smart plug</h2>
+                    <p class="hint">Cuts the hot plate's power if the relay sticks. Give the address of a Shelly plug, or leave it empty for no plug. While the plug is off, the heater waits.</p>
+                </div>
+                <div id="plugState"></div>
+                <div class="input-row">
+                    <input id="plugAddress" type="text" placeholder="For example 192.168.1.50" aria-label="Address of the smart plug">
+                    <button id="savePlug">Save</button>
+                </div>
+            </section>
+
+            <section class="panel probes-panel">
+                <div>
                     <h2>ESP32</h2>
                     <p class="hint" id="systemState"></p>
                 </div>
