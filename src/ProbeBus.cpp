@@ -73,6 +73,7 @@ void ProbeBus::readAll() {
     if (!entry.assigned) {
       continue;
     }
+    _readings[i].offsetC = entry.offset_C;
     if (_filterAddress[i] != entry.address) {
       _filterAddress[i] = entry.address;
       _filters[i] = {};

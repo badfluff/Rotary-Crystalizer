@@ -1,0 +1,72 @@
+#pragma once
+
+#include <Arduino.h>
+#include <bathcore/flash_log.hpp>
+#include <esp_partition.h>
+
+#include <atomic>
+
+#include "ControlTask.hpp"
+#include "RestartLog.hpp"
+
+/**
+ * Keeps every reading in the flash, about 11 hours of them, even without power.
+ *
+ * Writing happens in a task of its own, because the flash is sometimes busy for
+ * a while. The control task only puts its readings in a queue.
+ */
+class LogStore {
+public:
+  /** Starts the task. Call in setup(), after restarts.begin(). */
+  void begin(const RestartLog &restarts);
+
+  /** Called by the control task once per second. Never waits. */
+  void add(const ControlTask::Status &status);
+
+  // --- For the web server's task ---
+
+  /** False while the log is being searched after a start, or if it has no place in the flash. */
+  bool ready() const { return _ready; }
+  uint32_t newest() const { return _newest; }
+  uint32_t oldest() const { return _log.oldest(_newest); }
+  bool read(uint32_t number, bath::LogEntry &entry) { return _log.read(number, entry); }
+
+  /** A random name that changes when the log starts again at number 1. */
+  const char *name() const { return _name; }
+
+private:
+  // The place in the flash, as bath::FlashLog wants it.
+  struct Partition {
+    const esp_partition_t *partition = nullptr;
+    uint32_t size() const { return partition->size; }
+    void read(uint32_t address, void *to, uint32_t n);
+    void write(uint32_t address, const void *from, uint32_t n);
+    void erase(uint32_t address);
+  };
+
+  // What the queue carries. The task fills in the rest.
+  struct Item {
+    bath::LogEntry entry;
+    int16_t offsets[bath::kRoles];
+    uint32_t uptime_s;
+  };
+
+  void loop();
+  void loadName();
+  void write(bath::LogEntry &entry);
+  void write(const Item &item);
+
+  Partition _partition;
+  bath::FlashLog<Partition> _log{_partition};
+  QueueHandle_t _queue = nullptr;
+  bath::LogEntry _start;
+  uint16_t _boot = 0;
+  char _name[9] = "";
+  std::atomic<bool> _ready{false};
+  std::atomic<uint32_t> _newest{0};
+
+  // Used by the log task only.
+  bool _clockLogged = false;
+  bool _offsetsLogged = false;
+  int16_t _offsets[bath::kRoles]{};
+};

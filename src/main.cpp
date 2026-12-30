@@ -3,6 +3,7 @@
 
 #include "ControlTask.hpp"
 #include "LED.hpp"
+#include "LogStore.hpp"
 #include "ProbeBus.hpp"
 #include "RestartLog.hpp"
 #include "Secrets.hpp"
@@ -37,16 +38,19 @@ ProbeBus probes(ONEWIRE_PIN);
 ControlTask control(RELAY_PIN, RELAY_ACTIVE_HIGH, probes, *find_controller("firmware_pid"),
                     PID_SETTINGS);
 RestartLog restarts;
+LogStore logStore;
 WiFiLink wifi;
 
 void setup() {
   Serial.begin(115200);
+  control.onStatus([](const ControlTask::Status &status) { logStore.add(status); });
   control.begin(); // turns the relay off, then controls the bath in its own task
   debugLED.begin();
 
   restarts.begin();
+  logStore.begin(restarts);
   wifi.begin(WIFI_SSID_STR, WIFI_PASSWORD_STR); // doesn't wait for a connection
-  startWebPage(control, probes, restarts, COMMAND_PASSWORD);
+  startWebPage(control, probes, restarts, logStore, COMMAND_PASSWORD);
 }
 
 // Only Wi-Fi, the page and the light. The bath doesn't depend on this.
