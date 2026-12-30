@@ -21,7 +21,7 @@ public:
   uint32_t starts() const { return _history.total(); }
   const bath::Restart &latest() const { return _history.newest(0); }
 
-  /** For the page: this run and the last restarts. */
+  /** The last restarts, for the page. */
   String json() const;
 
 private:

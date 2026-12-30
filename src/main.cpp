@@ -7,7 +7,7 @@
 #include "ProbeBus.hpp"
 #include "RestartLog.hpp"
 #include "Secrets.hpp"
-#include "WebPage.hpp"
+#include "WebApi.hpp"
 #include "WiFiLink.hpp"
 
 #ifndef COMMAND_PASSWORD
@@ -50,20 +50,13 @@ void setup() {
   restarts.begin();
   logStore.begin(restarts);
   wifi.begin(WIFI_SSID_STR, WIFI_PASSWORD_STR); // doesn't wait for a connection
-  startWebPage(control, probes, restarts, logStore, COMMAND_PASSWORD);
+  startWebApi(control, probes, restarts, logStore, COMMAND_PASSWORD);
 }
 
-// Only Wi-Fi, the page and the light. The bath doesn't depend on this.
+// Only Wi-Fi and the light. The bath doesn't depend on this.
 void loop() {
   wifi.update();
   restarts.update();
-
-  static uint32_t lastCount = 0;
-  const uint32_t count = control.status().count;
-  if (count != lastCount) {
-    lastCount = count;
-    broadcastState();
-  }
   debugLED.flash(wifi.connected() ? 1500 : 100); // blinks fast while there is no Wi-Fi
   delay(10);
 }

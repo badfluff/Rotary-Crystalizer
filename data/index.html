@@ -11,13 +11,13 @@
         <header id="header">
             <div>
                 <h1>Rotary Crystalizer Dashboard</h1>
-                <p>Monitor temperature, control the target setpoint, and visualize live heating performance.</p>
+                <p>The ESP32's own page. It works without the log server and without internet.</p>
             </div>
             <div class="status-pill" id="updateStatus">Waiting for data...</div>
         </header>
 
         <main>
-            <section class="panel metrics-panel">
+            <section class="panel metrics-panel" id="metrics">
                 <div class="metric-card">
                     <span class="metric-label">Water Temperature</span>
                     <span class="metric-value" id="temperature">–</span>
@@ -41,18 +41,6 @@
                 <div class="metric-card">
                     <span class="metric-label">Relay</span>
                     <span class="metric-value" id="relayState">–</span>
-                </div>
-                <div class="metric-card">
-                    <span class="metric-label">P Term</span>
-                    <span class="metric-value" id="pTerm">0%</span>
-                </div>
-                <div class="metric-card">
-                    <span class="metric-label">D Term</span>
-                    <span class="metric-value" id="dTerm">0%</span>
-                </div>
-                <div class="metric-card">
-                    <span class="metric-label">I Term</span>
-                    <span class="metric-value" id="iTerm">0%</span>
                 </div>
             </section>
 
@@ -82,7 +70,7 @@
                 </div>
                 <div class="control-group">
                     <label for="manualPower">Manual Mode</label>
-                    <p class="chart-subtitle">Constant power, without the PID. It stops at the temperature or after the time, whichever comes first.</p>
+                    <p class="hint">Constant power, without a controller. It stops at the temperature or after the time, whichever comes first.</p>
                     <div class="manual-row">
                         <input id="manualPower" type="number" min="0" max="100" placeholder="Power %" aria-label="Power in percent">
                         <input id="manualMaxTemp" type="number" min="0" max="80" placeholder="Stop at °C" aria-label="Stop at this temperature in °C">
@@ -92,54 +80,24 @@
                 </div>
             </section>
 
-            <section class="panel chart-panel">
-                <div class="chart-header">
-                    <div>
-                        <h2>Live Temperature Trend</h2>
-                        <p class="chart-subtitle">The last 60 data points are shown in real time.</p>
-                    </div>
-                </div>
-                <div class="chart-container">
-                    <canvas id="tempChart"></canvas>
-                </div>
-                <div class="chart-actions">
-                    <button id="beginLogging">Begin Logging</button>
-                </div>
-            </section>
-
             <section class="panel probes-panel">
                 <div>
                     <h2>Sensors</h2>
-                    <p class="chart-subtitle">Warm one probe in your hand to see which one it is, then give it a role. The offset is added to its reading. Choosing a different water probe sets the target to 0.</p>
+                    <p class="hint">Warm one probe in your hand to see which one it is, then give it a role. The offset is added to its reading. Choosing a different water probe sets the target to 0.</p>
                 </div>
-                <div id="probeList" class="log-list"></div>
+                <div id="probeList" class="list-rows"></div>
             </section>
 
             <section class="panel probes-panel">
                 <div>
                     <h2>ESP32</h2>
-                    <p class="chart-subtitle" id="systemState"></p>
+                    <p class="hint" id="systemState"></p>
                 </div>
-                <div id="restartList" class="log-list"></div>
-            </section>
-
-            <section class="panel logs-panel">
-                <div class="log-panel-header">
-                    <div>
-                        <h2>Log Sessions</h2>
-                        <p class="chart-subtitle">Each logging session becomes its own indexedDB log file.</p>
-                    </div>
-                    <div class="bulk-actions">
-                        <button id="downloadAllLogs">Download All</button>
-                        <button id="deleteAllLogs" class="danger">Delete All</button>
-                    </div>
-                </div>
-                <div id="logList" class="log-list"></div>
+                <div id="restartList" class="list-rows"></div>
             </section>
         </main>
     </div>
 
-    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     <script src="script.js"></script>
 </body>
 </html>

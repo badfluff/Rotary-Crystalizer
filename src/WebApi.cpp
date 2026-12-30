@@ -1,0 +1,276 @@
+#include "WebApi.hpp"
+
+#include <ArduinoJson.h>
+#include <ESPAsyncWebServer.h>
+#include <LittleFS.h>
+#include <WiFi.h>
+#include <esp_timer.h>
+#include <time.h>
+
+static AsyncWebServer server(80);
+static ControlTask *control;
+static ProbeBus *probes;
+static const RestartLog *restarts;
+static LogStore *logStore;
+static const char *password;
+
+// --- Answers ---
+
+static void sendJson(AsyncWebServerRequest *request, const JsonDocument &json) {
+  String text;
+  serializeJson(json, text);
+  request->send(200, "application/json", text);
+}
+
+static void refuse(AsyncWebServerRequest *request, int code, const char *reason) {
+  request->send(code, "text/plain", reason);
+}
+
+// Fewer decimals, so the text stays short. NaN becomes null in JSON.
+static double rounded(double value) { return round(value * 10000) / 10000; }
+
+// GET /api/status: the names are the same as in the CSV files.
+static void onStatus(AsyncWebServerRequest *request) {
+  const ControlTask::Status s = control->status();
+  JsonDocument json;
+  json["temperature"] = rounded(s.waterC);
+  json["target"] = rounded(s.targetC);
+  json["heating_power"] = rounded(s.duty);
+  json["T_tote"] = rounded(s.toteC);
+  json["T_room"] = rounded(s.roomC);
+  json["relay_on"] = s.relayOn;
+  json["sensor_valid"] = s.waterValid;
+  json["control_mode"] = bath::kModeNames[static_cast<int>(s.mode)];
+  json["fault"] = bath::kFaultNames[static_cast<int>(s.fault)];
+  json["manual_left_s"] = round(s.manualLeft_s);
+
+  const bathsim::ControllerApi &controller = control->controller();
+  json["controller"] = controller.name;
+  const JsonObject terms = json["terms"].to<JsonObject>();
+  for (int i = 0; i < min<int>(controller.n_telemetry, bath::BathControl::kTerms); ++i) {
+    terms[controller.telemetry_names[i]] = rounded(s.terms[i]);
+  }
+
+  const JsonObject log = json["log"].to<JsonObject>();
+  log["ready"] = logStore->ready();
+  if (logStore->ready()) {
+    log["name"] = logStore->name();
+    log["oldest"] = logStore->oldest();
+    log["newest"] = logStore->newest();
+  }
+
+  const time_t now = time(nullptr);
+  json["time"] = now > 1700000000 ? now : 0; // 0 while the clock isn't set
+  json["uptime_s"] = esp_timer_get_time() / 1000000;
+  json["starts"] = restarts->starts();
+  json["free_memory"] = esp_get_free_heap_size();
+  json["lowest_memory"] = esp_get_minimum_free_heap_size();
+  json["wifi_signal"] = WiFi.RSSI();
+  sendJson(request, json);
+}
+
+// --- Requests that change something ---
+
+// Handles a request only if it carries the password. A header, unlike a form field or a cookie,
+// can't be sent by some other web page that is open in the same browser.
+static bool hasPassword(AsyncWebServerRequest *request) {
+  // The senders write special characters as %xx, because a header can't carry all of them.
+  return request->hasHeader("X-Password") &&
+         request->urlDecode(request->header("X-Password")) == password;
+}
+
+using JsonHandler = void (*)(AsyncWebServerRequest *request, JsonDocument &body);
+
+// Registers an address that takes JSON and needs the password. An empty body is allowed.
+static void onPost(const char *path, JsonHandler handler) {
+  static constexpr size_t MAX_BODY = 8192;
+  server.on(
+      path, HTTP_POST,
+      [handler](AsyncWebServerRequest *request) {
+        if (!hasPassword(request)) {
+          refuse(request, 401, "Wrong or missing password");
+          return;
+        }
+        if (request->contentLength() > MAX_BODY) {
+          refuse(request, 413, "Too long");
+          return;
+        }
+        JsonDocument body;
+        const char *text = static_cast<const char *>(request->_tempObject);
+        if (text && deserializeJson(body, text)) {
+          refuse(request, 400, "This isn't valid JSON");
+          return;
+        }
+        handler(request, body);
+      },
+      nullptr,
+      // The body arrives in pieces. The request frees _tempObject when it is done.
+      [](AsyncWebServerRequest *request, uint8_t *data, size_t size, size_t index, size_t total) {
+        if (total > MAX_BODY || !hasPassword(request)) {
+          return;
+        }
+        if (index == 0 && !request->_tempObject) {
+          request->_tempObject = calloc(total + 1, 1); // zeros, so the text always has an end
+        }
+        if (request->_tempObject && index + size <= total) {
+          memcpy(static_cast<char *>(request->_tempObject) + index, data, size);
+        }
+      });
+}
+
+static void send(AsyncWebServerRequest *request, const ControlTask::Command &command) {
+  if (control->send(command)) {
+    request->send(200, "text/plain", "OK");
+  } else {
+    refuse(request, 503, "Busy, try again");
+  }
+}
+
+// A number, or NaN if it is missing or something else.
+static double number(JsonVariantConst value) { return value.is<double>() ? value.as<double>() : NAN; }
+
+// Heating can't start in a fault or without a water reading. Answers the request if so.
+static bool refusedToHeat(AsyncWebServerRequest *request) {
+  const ControlTask::Status s = control->status();
+  if (s.mode == bath::Mode::fault) {
+    refuse(request, 409, "The heater is locked. Reset the fault first");
+    return true;
+  }
+  if (!s.waterValid) {
+    refuse(request, 409, "The water probe doesn't answer, or no probe has that role");
+    return true;
+  }
+  return false;
+}
+
+// POST /api/run {"target": 45}
+static void onRun(AsyncWebServerRequest *request, JsonDocument &body) {
+  const double target = number(body["target"]);
+  if (!bath::BathControl::target_ok(target)) {
+    refuse(request, 400, "The target must be a number from 0 to 80 C");
+  } else if (!refusedToHeat(request)) {
+    send(request, {ControlTask::Command::run, target, {}});
+  }
+}
+
+// POST /api/manual {"power": 0.5, "max_temperature": 60, "minutes": 30}
+static void onManual(AsyncWebServerRequest *request, JsonDocument &body) {
+  bath::ManualSettings limits;
+  limits.duty = number(body["power"]);
+  limits.max_C = number(body["max_temperature"]);
+  limits.time_s = number(body["minutes"]) * 60;
+  if (!bath::BathControl::manual_ok(limits)) {
+    refuse(request, 400, "Allowed: power 0 to 100 %, up to 80 C, up to 1440 minutes. All are needed");
+  } else if (!refusedToHeat(request)) {
+    send(request, {ControlTask::Command::manual, 0, limits});
+  }
+}
+
+// POST /api/probes {"address": 16 hex digits, "role": "water", "tote", "room" or null, "offset": 0.1}
+static void onSetProbe(AsyncWebServerRequest *request, JsonDocument &body) {
+  bath::ProbeAddress address;
+  if (!bath::parse_address(body["address"] | "", address)) {
+    refuse(request, 400, "Missing or wrong address");
+    return;
+  }
+  if (body["role"].isNull()) {
+    probes->unassign(address);
+    request->send(200, "text/plain", "OK");
+    return;
+  }
+  bath::Role role;
+  if (!bath::parse_role(body["role"] | "", role) ||
+      !probes->assign(address, role, number(body["offset"]))) {
+    refuse(request, 400, "Unknown role, or the offset isn't a number from -5 to 5 C");
+    return;
+  }
+  request->send(200, "text/plain", "OK");
+}
+
+// --- The log ---
+
+// GET /api/log?after=N: all entries after number N as they are in the flash, 32 bytes each. The
+// log's name is in the header X-Log-Name, and the numbers that exist in X-Log-Oldest and -Newest.
+static void onLog(AsyncWebServerRequest *request) {
+  if (!logStore->ready()) {
+    request->send(503, "text/plain", "The log isn't ready");
+    return;
+  }
+  logStore->collected();
+  // The answer is made piece by piece while it is sent, because 1.25 MB don't fit in memory.
+  struct Progress {
+    uint32_t next, newest;
+    bath::LogEntry entry;
+    size_t sent = sizeof(bath::LogEntry); // bytes of `entry` that are done
+  };
+  Progress progress;
+  const uint32_t oldest = logStore->oldest();
+  progress.newest = logStore->newest();
+  const uint32_t after =
+      request->hasParam("after") ? strtoul(request->getParam("after")->value().c_str(), nullptr, 10)
+                                 : 0;
+  progress.next = after >= progress.newest ? progress.newest + 1 : max(after + 1, oldest);
+
+  AsyncWebServerResponse *response = request->beginChunkedResponse(
+      "application/octet-stream", [progress](uint8_t *buffer, size_t size, size_t) mutable {
+        size_t used = 0;
+        while (used < size) {
+          if (progress.sent == sizeof(progress.entry)) {
+            // Skip numbers that a power cut left unused.
+            while (progress.next <= progress.newest &&
+                   !logStore->read(progress.next, progress.entry)) {
+              ++progress.next;
+            }
+            if (progress.next > progress.newest) {
+              break; // 0 bytes mean the end
+            }
+            ++progress.next;
+            progress.sent = 0;
+          }
+          const size_t n = min(size - used, sizeof(progress.entry) - progress.sent);
+          memcpy(buffer + used, reinterpret_cast<uint8_t *>(&progress.entry) + progress.sent, n);
+          progress.sent += n;
+          used += n;
+        }
+        return used;
+      });
+  response->addHeader("X-Log-Name", logStore->name());
+  response->addHeader("X-Log-Oldest", String(oldest));
+  response->addHeader("X-Log-Newest", String(progress.newest));
+  request->send(response);
+}
+
+// --- Everything together ---
+
+void startWebApi(ControlTask &controlTask, ProbeBus &probeBus, const RestartLog &restartLog,
+                 LogStore &log, const char *commandPassword) {
+  control = &controlTask;
+  probes = &probeBus;
+  restarts = &restartLog;
+  logStore = &log;
+  password = commandPassword;
+
+  if (!LittleFS.begin(true)) {
+    Serial.println("Error mounting LittleFS: the page is missing, but commands work");
+  }
+  server.on("/api/status", HTTP_GET, onStatus);
+  server.on("/api/log", HTTP_GET, onLog);
+  server.on("/api/probes", HTTP_GET, [](AsyncWebServerRequest *request) {
+    request->send(200, "application/json", probes->json());
+  });
+  server.on("/api/restarts", HTTP_GET, [](AsyncWebServerRequest *request) {
+    request->send(200, "application/json", restarts->json());
+  });
+  onPost("/api/run", onRun);
+  onPost("/api/manual", onManual);
+  onPost("/api/stop", [](AsyncWebServerRequest *request, JsonDocument &) {
+    send(request, {ControlTask::Command::stop, 0, {}});
+  });
+  onPost("/api/fault/reset", [](AsyncWebServerRequest *request, JsonDocument &) {
+    send(request, {ControlTask::Command::resetFault, 0, {}});
+  });
+  onPost("/api/probes", onSetProbe);
+
+  server.serveStatic("/", LittleFS, "/").setDefaultFile("index.html"); // last: any other GET
+  server.begin();
+}

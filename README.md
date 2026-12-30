@@ -2,7 +2,7 @@
 
 ESP32-based hot-plate temperature controller for a small crystallization system.
 
-The project contains firmware, a browser dashboard, and optional logging tools for capturing temperature, target, heating power, and PID-term telemetry.
+The project contains the firmware, the ESP32's own web page, and a tool that saves its log as CSV.
 
 ## Features
 
@@ -11,9 +11,8 @@ The project contains firmware, a browser dashboard, and optional logging tools f
 - Asymmetric derivative gains for rising/falling temperature response
 - Banded integrator so the integral term only learns near the setpoint
 - Web UI served from LittleFS for live monitoring and setpoint control
-- WebSocket streaming of temperature, target, heating power, and PID terms
-- Browser logging to IndexedDB with export to CSV
-- Optional Python logger for remote WebSocket capture into SQLite
+- A log of about 11 hours in the ESP32's own flash, which survives restarts
+- A web API for the log server and other programs
 
 ## Repository Layout
 
@@ -22,7 +21,7 @@ The project contains firmware, a browser dashboard, and optional logging tools f
 - `src/` - Firmware source code
   - `main.cpp` - pins, PID settings, start-up
   - `ControlTask.hpp/.cpp` - reads the probes, chooses the power and switches the relay in its own task
-  - `WebPage.hpp/.cpp` - the page and its commands
+  - `WebApi.hpp/.cpp` - the page and the addresses under `/api`
   - `RestartLog.hpp/.cpp` - remembers why the board restarted
   - `LogStore.hpp/.cpp` - keeps every reading in the flash
   - `WiFiLink.hpp/.cpp` - connects to the Wi-Fi without waiting for it, and answers at `bath.local`
@@ -35,9 +34,8 @@ The project contains firmware, a browser dashboard, and optional logging tools f
 - `data/` - Web dashboard assets
   - `index.html` - dashboard UI
   - `style.css` - dashboard styling
-  - `script.js` - live telemetry, logging, and IndexedDB storage
+  - `script.js` - live values and commands
 - `tools/bath_log.py` - saves the ESP32's own log as CSV
-- `tools/esp32_logger.py` - optional Python WebSocket logger for remote recording
 - `analyze/` - analysis tools and logs
 
 ## Setup
@@ -70,8 +68,8 @@ The dashboard provides:
 - current temperature
 - target temperature
 - heating power
-- P-term, D-term, and I-term telemetry
-- browser-based logging sessions
+- the internal values of the controller
+- the sensors, and the last restarts
 
 ### 4. Give each probe its role
 
@@ -105,31 +103,32 @@ The PID is `engine/controllers/firmware_pid.cpp` in the crystal-bath-sim reposit
 
 ## Logging
 
-New columns: `T_tote`, `T_room`, `relay_on` (at the moment of the reading) and `sensor_valid`, `control_mode` (idle, running, manual or fault). If the water probe doesn't answer, `sensor_valid` is 0 and `temperature` repeats the last good reading. All temperatures include the offset.
+The ESP32 keeps every reading of about the last 11 hours in its own flash, whether or not anything is connected, and also through a restart or a power cut. A power cut costs at most the entry that was being written. If nobody has fetched the log for 3 hours, it keeps one reading in 10 seconds, so it lasts for more than 3 days in all.
 
-### On the ESP32
-
-The ESP32 keeps every reading of about the last 11 hours in its own flash, whether or not anything is connected, and also through a restart or a power cut. A power cut costs at most the entry that was being written. To save it all as a CSV file:
+To save the log as a CSV file:
 
 ```bash
 python3 tools/bath_log.py [host] [file.csv]
+python3 tools/bath_log.py --follow
 ```
 
-The host is `http://bath.local` unless you give another one. Times from before the clock was set over the internet are worked out afterwards; without internet since the start, they stay empty. `log_entry.hpp` in `lib/bathcore` describes the 32 bytes of an entry.
+The host is `http://bath.local` unless you give another one. With `--follow`, new readings are added to the file until you press Ctrl+C. If the computer sleeps or the Wi-Fi fails meanwhile, the missing readings are fetched afterwards.
 
-### Browser logging
+Times from before the clock was set over the internet are worked out afterwards; without internet since the start, they stay empty. All temperatures include the offset. If the water probe doesn't answer, `sensor_valid` is 0 and `temperature` repeats the last good reading. `log_entry.hpp` in `lib/bathcore` describes the 32 bytes of an entry.
 
-The dashboard can save telemetry into IndexedDB. Use the built-in "Begin Logging" button, then export sessions as CSV.
+## Web API
 
-### Python logger
+| Address | What it does |
+| --- | --- |
+| `GET /api/status` | Everything about this moment |
+| `GET /api/log?after=N` | All log entries after number N, 32 bytes each |
+| `GET /api/probes`, `GET /api/restarts` | The sensors, and the last restarts |
+| `POST /api/run` | `{"target": 45}` |
+| `POST /api/manual` | `{"power": 0.5, "max_temperature": 60, "minutes": 30}` |
+| `POST /api/stop`, `POST /api/fault/reset` | Heater off, and unlock the heater after a fault |
+| `POST /api/probes` | `{"address": "28...", "role": "water", "offset": 0.1}` |
 
-Use the optional logger to record directly from the ESP32 WebSocket stream:
-
-```bash
-python3 tools/esp32_logger.py [host]
-```
-
-Once running, use commands such as `start`, `stop`, `list`, and `export`. `set-target` asks for the command password, or takes it from the environment variable `BATH_PASSWORD`.
+Every POST needs the password in the header `X-Password`, with special characters written as `%xx`. If the ESP32 refuses something, the answer says why.
 
 ## Tuning notes
 
@@ -153,7 +152,6 @@ The PID controller is tuned for a hot-plate/water system with a relatively slow 
 - All library versions are fixed in `platformio.ini`; change them there
 - Add new web UI features in `data/script.js` and `data/index.html`
 - Tune the PID in `src/main.cpp` (`PID_SETTINGS`). Try new values in the simulator first
-- Use `tools/esp32_logger.py` to capture and inspect runtime behavior remotely
 
 ## License
 

@@ -20,7 +20,7 @@ jobs:
       - run: pip install platformio==6.2.0
       - name: Tests on the PC
         run: pio test -e native
-      - name: Tests of the Python logger
+      - name: Tests of the Python tools
         run: python -m unittest discover tools
       - name: Build the firmware
         run: |

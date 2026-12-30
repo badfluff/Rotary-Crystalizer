@@ -1,8 +1,10 @@
 """Downloads the log from the ESP32's flash and writes it as a CSV file.
 
-Usage: python tools/bath_log.py [host] [file.csv]
+Usage: python tools/bath_log.py [host] [file.csv] [--follow]
 
-It holds about the last 11 hours, also from before a restart. No browser or logger needs to have
+With --follow it goes on, and adds new readings to the file every 10 seconds until you press Ctrl+C.
+
+The log holds about the last 11 hours, also from before a restart. No browser or logger needs to have
 been running. The layout of an entry is explained in lib/bathcore/src/bathcore/log_entry.hpp.
 """
 import argparse
@@ -10,6 +12,7 @@ import csv
 import math
 import struct
 import sys
+import time
 from dataclasses import dataclass, field
 from datetime import datetime
 from urllib.request import urlopen
@@ -22,6 +25,7 @@ FAULTS = ('none', 'too_hot', 'not_warming', 'bad_controller')
 REASONS = {1: 'power on, reset button or upload', 3: 'restarted by the firmware', 4: 'crash',
            5: 'watchdog', 6: 'watchdog', 7: 'watchdog', 9: 'supply voltage too low'}
 MISSING = -32768
+FOLLOW_S = 10
 
 COLUMNS = ('number', 'timestamp', 'temperature', 'target', 'heating_power', 'pterm', 'iterm',
            'dterm', 'T_tote', 'T_room', 'relay_on', 'sensor_valid', 'control_mode', 'fault',
@@ -51,10 +55,10 @@ def checksum(data):
 
 def decode(data):
     """One entry from its 32 bytes. ValueError if it is damaged."""
-    number, time, boot, run, kind, flags, check = struct.unpack('<IIHHBBH', data[:16])
+    number, seconds, boot, run, kind, flags, check = struct.unpack('<IIHHBBH', data[:16])
     if check != checksum(data):
         raise ValueError(f'Entry {number} is damaged')
-    entry = Entry(number, time, boot, run, kind, bool(flags & 1))
+    entry = Entry(number, seconds, boot, run, kind, bool(flags & 1))
     content = data[16:]
     if kind == READING:
         water, tote, room, target, duty, *terms = struct.unpack('<8h', content)
@@ -91,28 +95,36 @@ def decode_all(data):
     return [decode(data[i:i + ENTRY_SIZE]) for i in range(0, len(data), ENTRY_SIZE)]
 
 
-def set_times(entries):
-    """Gives entries from before the clock was set their real time, where that is possible."""
-    started = {e.boot: e.time - e.values['uptime'] for e in entries if e.type == CLOCK}
-    for e in entries:
-        if not e.clock_set and e.boot in started:
-            e.time += started[e.boot]
-            e.clock_set = True
+class Converter:
+    """Turns entries into CSV rows. It remembers what later entries need, so call it in order."""
 
+    def __init__(self):
+        self.started = {}  # restart count -> when the board started, in seconds since 1970
+        self.water = math.nan
 
-def rows(entries):
-    """The readings as CSV rows. The water temperature repeats if the probe didn't answer."""
-    water = math.nan
-    for e in entries:
-        if e.type != READING:
-            continue
-        v = e.values
-        valid = not math.isnan(v['temperature'])
-        water = v['temperature'] if valid else water
-        row = {**v, 'number': e.number, 'temperature': water, 'sensor_valid': int(valid),
-               'restart': e.boot, 'run': e.run,
-               'timestamp': datetime.fromtimestamp(e.time).isoformat() if e.clock_set else ''}
-        yield ['' if isinstance(row[c], float) and math.isnan(row[c]) else row[c] for c in COLUMNS]
+    def set_times(self, entries):
+        """Gives entries from before the clock was set their real time, where that is possible."""
+        for e in entries:
+            if e.type == CLOCK:
+                self.started[e.boot] = e.time - e.values['uptime']
+        for e in entries:
+            if not e.clock_set and e.boot in self.started:
+                e.time += self.started[e.boot]
+                e.clock_set = True
+
+    def rows(self, entries):
+        """The readings as rows. The water temperature repeats if the probe didn't answer."""
+        self.set_times(entries)
+        for e in entries:
+            if e.type != READING:
+                continue
+            valid = not math.isnan(e.values['temperature'])
+            self.water = e.values['temperature'] if valid else self.water
+            row = {**e.values, 'number': e.number, 'temperature': self.water,
+                   'sensor_valid': int(valid), 'restart': e.boot, 'run': e.run,
+                   'timestamp': datetime.fromtimestamp(e.time).isoformat() if e.clock_set else ''}
+            yield ['' if isinstance(row[c], float) and math.isnan(row[c]) else row[c]
+                   for c in COLUMNS]
 
 
 def download(host, after=0):
@@ -121,33 +133,68 @@ def download(host, after=0):
         return response.headers['X-Log-Name'], decode_all(response.read())
 
 
+def report(entries, previous):
+    """Prints the restarts, and how many numbers are missing since the previous entry."""
+    for e in entries:
+        if previous and e.number != previous + 1:
+            print(f'{e.number - previous - 1} entries before number {e.number} are missing')
+        previous = e.number
+        if e.type == START:
+            when = f'{datetime.fromtimestamp(e.time):%Y-%m-%d %H:%M:%S}' if e.clock_set else 'time unknown'
+            print(f'Start {e.boot}, {when}: {e.values["reason"]}')
+    return previous
+
+
+def follow(host, log_name, last, converter, writer, file):
+    """Adds new readings to the file until Ctrl+C."""
+    print('Adding new readings. Press Ctrl+C to stop.')
+    connected = True
+    while True:
+        time.sleep(FOLLOW_S)
+        try:
+            new_name, entries = download(host, last)
+        except (OSError, ValueError) as error:
+            if connected:
+                print(f'No answer, trying again: {error}')
+            connected = False
+            continue
+        if new_name != log_name:
+            print('The ESP32 was erased and started a new log. Start this program again.')
+            return
+        if not connected:
+            print('Connected again')
+        connected = True
+        writer.writerows(converter.rows(entries))
+        file.flush()
+        last = report(entries, last)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('host', nargs='?', default='http://bath.local')
     parser.add_argument('file', nargs='?', help='default: bath_<date and time>.csv')
+    parser.add_argument('--follow', action='store_true', help='go on until Ctrl+C')
     args = parser.parse_args()
-    host = args.host if '://' in args.host else f'http://{args.host}'
-    path = args.file or datetime.now().strftime('bath_%Y-%m-%d_%H-%M-%S.csv')
+    host = (args.host if '://' in args.host else f'http://{args.host}').rstrip('/')
+    path = args.file or f'{datetime.now():bath_%Y-%m-%d_%H-%M-%S.csv}'
 
     try:
-        log_name, entries = download(host.rstrip('/'))
+        log_name, entries = download(host)
     except (OSError, ValueError) as error:
         sys.exit(f'Could not download the log: {error}')
-    set_times(entries)
+    converter = Converter()
     with open(path, 'w', newline='') as file:
         writer = csv.writer(file)
         writer.writerow(COLUMNS)
-        writer.writerows(rows(entries))
-
-    readings = sum(e.type == READING for e in entries)
-    print(f'{readings} readings of log {log_name} saved in {path}')
-    skipped = entries[-1].number - entries[0].number + 1 - len(entries) if entries else 0
-    if skipped:
-        print(f'{skipped} entries are missing or were cut off by a power cut')
-    for e in entries:
-        if e.type == START:
-            when = datetime.fromtimestamp(e.time).strftime('%Y-%m-%d %H:%M:%S') if e.clock_set else 'time unknown'
-            print(f'Start {e.boot}, {when}: {e.values["reason"]}')
+        writer.writerows(converter.rows(entries))
+        file.flush()
+        last = report(entries, 0)
+        print(f'{sum(e.type == READING for e in entries)} readings of log {log_name} saved in {path}')
+        if args.follow:
+            try:
+                follow(host, log_name, last, converter, writer, file)
+            except KeyboardInterrupt:
+                print('\nStopped')
 
 
 if __name__ == '__main__':

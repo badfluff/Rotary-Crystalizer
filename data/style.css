@@ -171,103 +171,29 @@ button:active {
   transform: translateY(0);
 }
 
-#beginLogging {
-  background: linear-gradient(135deg, #64d2ff, #4a9cff);
-  color: #07141f;
-  box-shadow: 0 16px 34px rgba(100, 210, 255, 0.18);
-}
-
-#beginLogging.active {
-  background: linear-gradient(135deg, #4ade80, #22c55e);
-  color: #07140f;
-}
-
 #setTarget,
 #startManual,
-#resetFault,
-#downloadAllLogs {
+#resetFault {
   background: rgba(100, 210, 255, 0.14);
   color: var(--text);
 }
 
-#deleteAllLogs,
 button.danger {
   background: rgba(248, 113, 113, 0.16);
   color: var(--danger);
 }
 
-.action-buttons {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(140px, 1fr));
-  gap: 14px;
-}
-
-.chart-panel {
-  display: grid;
-  gap: 18px;
-}
-
-.chart-header {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  align-items: center;
-  gap: 14px;
-}
-
-.chart-header h2,
-.log-panel-header h2 {
-  margin: 0;
-}
-
-.chart-subtitle {
+.hint {
   margin: 0;
   color: var(--muted);
 }
 
-.chart-container {
-  padding: 18px;
-  background: rgba(255, 255, 255, 0.04);
-  border-radius: 24px;
-  border: 1px solid rgba(255, 255, 255, 0.06);
-}
-
-.chart-actions {
-  margin-top: 18px;
-  display: flex;
-  gap: 12px;
-}
-
-canvas {
-  width: 100% !important;
-  height: 360px !important;
-}
-
-.logs-panel {
-  display: grid;
-  gap: 16px;
-}
-
-.log-panel-header {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 16px;
-  align-items: center;
-}
-
-.bulk-actions {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(140px, 1fr));
-  gap: 12px;
-}
-
-.log-list {
+.list-rows {
   display: grid;
   gap: 12px;
 }
 
-.log-row {
+.list-row {
   display: grid;
   grid-template-columns: 1fr auto;
   gap: 12px;
@@ -278,28 +204,18 @@ canvas {
   border: 1px solid rgba(255, 255, 255, 0.08);
 }
 
-.log-row.selected {
-  border-color: rgba(100, 210, 255, 0.4);
-  background: rgba(100, 210, 255, 0.08);
-}
-
-.log-info {
+.list-info {
   display: grid;
   gap: 6px;
 }
 
-.log-name {
+.list-name {
   font-weight: 700;
 }
 
-.log-meta {
+.list-meta {
   color: var(--muted);
   font-size: 0.95rem;
-}
-
-.log-actions {
-  display: grid;
-  gap: 10px;
 }
 
 .mode-row,
@@ -360,17 +276,11 @@ canvas {
   color: var(--text);
 }
 
-.log-actions button {
-  min-width: 120px;
-}
-
 @media (max-width: 860px) {
   .metrics-panel,
-  .action-buttons,
   .input-row,
   .manual-row,
-  .bulk-actions,
-  .log-row {
+  .list-row {
     grid-template-columns: 1fr;
   }
 

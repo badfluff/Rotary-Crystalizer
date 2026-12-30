@@ -9,7 +9,7 @@ static double seconds() { return esp_timer_get_time() / 1e6; }
 
 ControlTask::ControlTask(int relayPin, bool relayActiveHigh, ProbeBus &probes,
                          const bathsim::ControllerApi &controller, const double *settings)
-    : _probes(probes), _heater(relayPin, PERIOD_MS, relayActiveHigh),
+    : _controller(controller), _probes(probes), _heater(relayPin, PERIOD_MS, relayActiveHigh),
       _bath(controller, settings, PERIOD_MS / 1000.0) {}
 
 void ControlTask::begin() {

@@ -1,5 +1,6 @@
 // Runs on the PC: pio test -e native
 #include <bathcore/flash_log.hpp>
+#include <bathcore/log_pace.hpp>
 #include <unity.h>
 
 #include <cstdio>
@@ -203,6 +204,29 @@ static void test_format_is_the_same_as_in_python() {
     TEST_ASSERT_EQUAL_STRING("52bc0000a0ee326b0e0003000107f7a4102880190080002de110ee01ceff0a00", hex);
 }
 
+// Counts what is kept of `seconds` readings.
+static int kept(LogPace& pace, double uncollected_s, int seconds, Mode mode = Mode::running) {
+    int n = 0;
+    for (int i = 0; i < seconds; ++i) n += pace.keep(uncollected_s, mode, Fault::none, true, 45);
+    return n;
+}
+
+static void test_logging_slows_down_when_nobody_collects() {
+    LogPace pace;
+    TEST_ASSERT_EQUAL_INT(1000, kept(pace, 0, 1000));
+    TEST_ASSERT_EQUAL_INT(1000, kept(pace, 3 * 3600 - 1, 1000));
+    TEST_ASSERT_EQUAL_INT(100, kept(pace, 3 * 3600, 1000));
+    TEST_ASSERT_EQUAL_INT(1000, kept(pace, 5, 1000));  // the server is back
+}
+
+static void test_changes_are_kept_even_when_logging_is_slow() {
+    LogPace pace;
+    kept(pace, 1e5, 13);
+    TEST_ASSERT_TRUE(pace.keep(1e5, Mode::fault, Fault::too_hot, true, 0));
+    TEST_ASSERT_FALSE(pace.keep(1e5, Mode::fault, Fault::too_hot, true, 0));
+    TEST_ASSERT_TRUE(pace.keep(1e5, Mode::fault, Fault::too_hot, false, 0));
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_empty_log);
@@ -213,5 +237,7 @@ int main() {
     RUN_TEST(test_1000_power_cuts);
     RUN_TEST(test_numbers_are_scaled_and_limited);
     RUN_TEST(test_format_is_the_same_as_in_python);
+    RUN_TEST(test_logging_slows_down_when_nobody_collects);
+    RUN_TEST(test_changes_are_kept_even_when_logging_is_slow);
     return UNITY_END();
 }

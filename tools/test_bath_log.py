@@ -1,8 +1,12 @@
 """Run with: python -m unittest discover tools"""
+import contextlib
+import csv
+import io
 import math
 import struct
 import unittest
 from datetime import datetime
+from unittest import mock
 
 import bath_log
 
@@ -47,7 +51,7 @@ class BathLogTest(unittest.TestCase):
             reading(1, 5, 0, 0) +
             entry(2, 1798500000, bath_log.CLOCK, 1, struct.pack('<I', 30)) +
             reading(3, 1798500000, 1, 0) + entry(4, 7, bath_log.START, 0, b'', boot=2))
-        bath_log.set_times(entries)
+        bath_log.Converter().set_times(entries)
         self.assertEqual(entries[0].time, 1798500000 - 25)
         self.assertTrue(entries[0].clock_set)
         self.assertFalse(entries[3].clock_set)  # another start, whose clock was never set
@@ -55,10 +59,31 @@ class BathLogTest(unittest.TestCase):
     def test_rows(self):
         entries = bath_log.decode_all(
             reading(7, 1798500000, 1, 40 * 256) + reading(8, 1798500001, 1, bath_log.MISSING))
-        first, second = (dict(zip(bath_log.COLUMNS, row)) for row in bath_log.rows(entries))
+        first, second = (dict(zip(bath_log.COLUMNS, row)) for row in bath_log.Converter().rows(entries))
         self.assertEqual(first['timestamp'], datetime.fromtimestamp(1798500000).isoformat())
         self.assertEqual((first['temperature'], first['sensor_valid']), (40, 1))
         self.assertEqual((second['temperature'], second['sensor_valid']), (40, 0))
+
+    def test_following_a_log(self):
+        """A server that is away for a moment, and answers with one new entry each time."""
+        numbers = iter(range(2, 5))
+        asked = []
+
+        def download(host, after):
+            asked.append(after)
+            if len(asked) == 2:
+                raise OSError('away')
+            n = next(numbers, None)
+            if n is None:
+                return 'other', []
+            return 'name', bath_log.decode_all(reading(n, 1798500000 + n, 1, n * 256))
+
+        out = io.StringIO()
+        with mock.patch.object(bath_log, 'download', download), \
+                mock.patch.object(bath_log.time, 'sleep'), contextlib.redirect_stdout(io.StringIO()):
+            bath_log.follow('http://x', 'name', 1, bath_log.Converter(), csv.writer(out), out)
+        self.assertEqual(asked, [1, 2, 2, 3, 4])
+        self.assertEqual([row.split(',')[0] for row in out.getvalue().split()], ['2', '3', '4'])
 
 
 if __name__ == '__main__':
