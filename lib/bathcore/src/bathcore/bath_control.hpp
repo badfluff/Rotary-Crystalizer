@@ -77,10 +77,28 @@ public:
         plan_ = plan;
         controller_ = plan->controller->create(plan->settings);
         recipe_start_s_ = t_s;
+        paused_ = false;
         enter(Mode::running);
         start_controller(0);
         return true;
     }
+
+    // Goes on with a run after a restart, at this position of the recipe. The recipe is paused
+    // until continue_recipe(). `duty` is the power that held the bath before.
+    bool resume(const Plan& plan, double recipe_s, double duty, double t_s) {
+        if (!run(plan, t_s)) return false;
+        paused_ = true;
+        paused_recipe_s_ = recipe_s;
+        steady_duty_ = duty;
+        interrupted_ = true;  // so the first reading decides whether to use that power
+        return true;
+    }
+    void continue_recipe(double recipe_s, double t_s) {
+        paused_ = false;
+        recipe_start_s_ = t_s - recipe_s;
+    }
+    // Locks the heater again after a restart.
+    void restore_fault(Fault fault) { lock(fault); }
 
     // Changes the recipe or the controller's settings of the run that is going on. The clock of the
     // recipe goes on too. Another controller needs another run.
@@ -185,7 +203,11 @@ public:
         return mode_ == Mode::running ? plan_->recipe.target_C(recipe_time_s(t_s)) : 0;
     }
     // How far the recipe is. It can be past its end; the final target then holds.
-    double recipe_time_s(double t_s) const { return t_s - recipe_start_s_; }
+    double recipe_time_s(double t_s) const {
+        return paused_ ? paused_recipe_s_ : t_s - recipe_start_s_;
+    }
+    // The average power of the last minute, for the saved state.
+    double steady_duty() const { return mode_ == Mode::running ? steady_duty_ : 0; }
     // The run that is going on, or null.
     Plan plan() const { return mode_ == Mode::running ? plan_ : nullptr; }
     double term(int i) const { return mode_ == Mode::running ? terms_[i] : 0; }
@@ -228,7 +250,7 @@ private:
         ctx.dt = period_s_;
         const Recipe& recipe = plan_->recipe;
         ctx.setpoint = recipe.target_C(recipe_time_s(t_s));
-        ctx.setpoint_rate = recipe.rate_C_per_h(recipe_time_s(t_s));
+        ctx.setpoint_rate = paused_ ? 0 : recipe.rate_C_per_h(recipe_time_s(t_s));
         ctx.setpoint_data = this;
         ctx.setpoint_fn = [](const void* self, double time_s) {
             return static_cast<const BathControl*>(self)->target_C(time_s);
@@ -257,6 +279,8 @@ private:
     Plan plan_;                   // of the current or the last run
     void* controller_ = nullptr;  // made by plan_->controller
     double recipe_start_s_ = 0;
+    bool paused_ = false;  // the recipe stands still at paused_recipe_s_
+    double paused_recipe_s_ = 0;
 
     Mode mode_ = Mode::idle;
     Fault fault_ = Fault::none;

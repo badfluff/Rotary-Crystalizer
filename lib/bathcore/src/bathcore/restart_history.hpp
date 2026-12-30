@@ -44,6 +44,21 @@ public:
     // 0 is the newest.
     const Restart& newest(int i) const { return entries_[(total_ - 1 - i) % kSize]; }
 
+    // Were the last 3 restarts crashes, all within 10 minutes? Then something is wrong that
+    // another start won't fix.
+    bool keeps_crashing() const {
+        if (count() < 3) return false;
+        for (int i = 0; i < 3; ++i) {
+            if (!is_crash(newest(i).reason) || !newest(i).exact) return false;
+        }
+        return newest(0).before.uptime_s + newest(1).before.uptime_s <= 600;
+    }
+
+    // Numbers of esp_reset_reason(): panic, the three watchdogs, and low voltage.
+    static bool is_crash(std::uint8_t reason) {
+        return (reason >= 4 && reason <= 7) || reason == 9;
+    }
+
 private:
     std::uint32_t total_ = 0;
     Restart entries_[kSize]{};

@@ -2,6 +2,7 @@
 
 #include <Arduino.h>
 #include <bathcore/bath_control.hpp>
+#include <bathcore/resume.hpp>
 
 #include <functional>
 #include <mutex>
@@ -19,9 +20,10 @@
 class ControlTask {
 public:
   struct Command {
-    // run and change take the plan from _nextPlan
-    enum Type { run, change, manual, stop, resetFault } type;
+    // run, change and restore take the plan from _nextPlan
+    enum Type { run, change, manual, stop, resetFault, restore } type;
     bath::ManualSettings limits; // manual
+    bath::SavedState saved;      // restore
   };
 
   struct Status {
@@ -40,6 +42,9 @@ public:
     float terms[bath::BathControl::kTerms] = {}; // P, I and D for the PID
     bool relayOn = false;
     float manualLeft_s = 0;
+    float steadyDuty = 0;         // average of the last minute, for the saved state
+    bool restored = false;        // restore() has been carried out
+    bool waitingForClock = false; // the recipe stands still until the time is known
   };
 
   ControlTask(int relayPin, bool relayActiveHigh, ProbeBus &probes);
@@ -58,14 +63,20 @@ public:
   bool run(const bath::Plan &plan) { return sendPlan(Command::run, plan); }
   bool change(const bath::Plan &plan) { return sendPlan(Command::change, plan); }
 
+  /** Goes on where the board was before a restart. Call once, also if there is nothing to do. */
+  bool restore(const bath::SavedState &saved, const bath::Plan &plan) {
+    return sendPlan(Command::restore, plan, saved);
+  }
+
   Status status();
 
 private:
   static constexpr uint32_t PERIOD_MS = 2000; // the heater's on/off period
 
-  bool sendPlan(Command::Type type, const bath::Plan &plan);
+  bool sendPlan(Command::Type type, const bath::Plan &plan, const bath::SavedState &saved = {});
   void loop();
   void handle(const Command &command);
+  void restoreState(const bath::SavedState &saved, const bath::Plan &plan);
   void onReadings();
   void switchRelay();
 
@@ -73,6 +84,8 @@ private:
   SlowPWM _heater;
   bath::BathControl _bath{PERIOD_MS / 1000.0};
   QueueHandle_t _commands = nullptr;
+  bath::ResumeClock _resume;
+  bool _restored = false;
   float _waterC = NAN;
   std::function<void(const Status &)> _onStatus = [](const Status &) {};
   std::function<bool()> _platePower = [] { return true; };

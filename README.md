@@ -89,9 +89,10 @@ If the water probe gives no good reading for 10 seconds, the heater goes off unt
 | Water above 85 °C | Heater locked |
 | Power at 50% or more for 10 minutes, and the water warmed by less than 1 °C | Heater locked |
 | The controller returned an invalid number | Heater locked |
+| 3 crashes within 10 minutes | Heater locked |
 | Manual mode reached its temperature or time limit | Heater off |
 
-A locked heater stays off until you press Reset on the page. Targets must be between 0 and 80 °C. A restart also ends the run, with the heater off.
+A locked heater stays off until you press Reset on the page. Targets must be between 0 and 80 °C. A restart doesn't unlock it.
 
 ## The smart plug
 
@@ -104,6 +105,10 @@ Everything that depends on the brand is in `carryOut` in `src/SmartPlug.cpp`.
 ## Without Wi-Fi, and after a restart
 
 Without a smart plug, the bath doesn't need Wi-Fi: it starts, keeps its temperature and watches its limits without it. The blue light blinks fast while there is no connection, and the ESP32 keeps trying.
+
+After a restart or a power cut, a run goes on by itself. Once a minute and at every change, the ESP32 saves how far the recipe is and the average power, as an entry of the log. That spreads the writing over the log's whole 1.25 MB of flash, so nothing wears out. The recipe and the controller's settings are saved once per run. How long the board was off is only known once the time has arrived over Wi-Fi. Until then the target stays where it was, and after that the recipe is where it would have been without the interruption. If there is no time after 10 minutes, the recipe goes on from where it stopped.
+
+Manual mode doesn't come back after a restart: the heater stays off. A locked heater stays locked. If the board crashes 3 times within 10 minutes, the heater gets locked too. If the control task hangs for 10 seconds, a watchdog restarts the board.
 
 The ESP32 panel on the page lists the last 10 restarts with their reason, how long the board had been running and its lowest free memory. After a crash these are exact to the second. After a power cut they come from a note that is saved every 10 minutes. The chip can't tell a power cut from the reset button or an upload.
 

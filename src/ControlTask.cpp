@@ -1,11 +1,26 @@
 #include "ControlTask.hpp"
 
+#include <esp_task_wdt.h>
 #include <esp_timer.h>
+#include <time.h>
 
 using bath::Role;
 
 // Seconds since start. 64 bits, so it doesn't start again at 0 like millis().
 static double seconds() { return esp_timer_get_time() / 1e6; }
+
+// Restarts the board if this task hangs for 10 s. A restart switches the relay off.
+static void startWatchdog() {
+  const esp_task_wdt_config_t config = {
+      .timeout_ms = 10000,
+      .idle_core_mask = 1 << 0, // as before: also if core 0 never rests
+      .trigger_panic = true,
+  };
+  if (esp_task_wdt_reconfigure(&config) != ESP_OK) {
+    esp_task_wdt_init(&config);
+  }
+  esp_task_wdt_add(nullptr); // this task
+}
 
 ControlTask::ControlTask(int relayPin, bool relayActiveHigh, ProbeBus &probes)
     : _probes(probes), _heater(relayPin, PERIOD_MS, relayActiveHigh) {}
@@ -26,12 +41,13 @@ bool ControlTask::send(const Command &command) {
   return _commands && xQueueSend(_commands, &command, 0) == pdTRUE;
 }
 
-bool ControlTask::sendPlan(Command::Type type, const bath::Plan &plan) {
+bool ControlTask::sendPlan(Command::Type type, const bath::Plan &plan,
+                           const bath::SavedState &saved) {
   {
     std::lock_guard<std::mutex> lock(_mutex);
     _nextPlan = plan;
   }
-  return send({type, {}});
+  return send({type, {}, saved});
 }
 
 ControlTask::Status ControlTask::status() {
@@ -44,8 +60,10 @@ void ControlTask::loop() {
   // Fetching the readings takes a few dozen ms. Keep the relay on time meanwhile.
   _probes.onPause([this] { switchRelay(); });
 
+  startWatchdog();
   TickType_t wake = xTaskGetTickCount();
   for (;;) {
+    esp_task_wdt_reset();
     Command command;
     while (xQueueReceive(_commands, &command, 0) == pdTRUE) {
       handle(command);
@@ -70,12 +88,14 @@ void ControlTask::switchRelay() {
 
 void ControlTask::handle(const Command &command) {
   bath::Plan plan;
-  if (command.type == Command::run || command.type == Command::change) {
+  if (command.type == Command::run || command.type == Command::change ||
+      command.type == Command::restore) {
     std::lock_guard<std::mutex> lock(_mutex);
     plan = _nextPlan;
   }
   switch (command.type) {
   case Command::run:
+    _resume.cancel();
     _bath.run(plan, seconds());
     break;
   case Command::change:
@@ -90,6 +110,18 @@ void ControlTask::handle(const Command &command) {
   case Command::resetFault:
     _bath.reset_fault();
     break;
+  case Command::restore:
+    restoreState(command.saved, plan);
+    break;
+  }
+}
+
+void ControlTask::restoreState(const bath::SavedState &saved, const bath::Plan &plan) {
+  _restored = true;
+  if (saved.fault != bath::Fault::none) {
+    _bath.restore_fault(saved.fault);
+  } else if (plan && _bath.resume(plan, saved.recipe_s, saved.duty, seconds())) {
+    _resume.start(saved, seconds());
   }
 }
 
@@ -99,6 +131,13 @@ void ControlTask::onReadings() {
     _waterC = NAN;
   }
   const double now = seconds();
+  const time_t clock = time(nullptr);
+  double recipe_s;
+  if (_bath.mode() != bath::Mode::running) {
+    _resume.cancel();
+  } else if (_resume.ready(now, clock > 1700000000 ? clock : 0, recipe_s)) {
+    _bath.continue_recipe(recipe_s, now);
+  }
   const ProbeBus::Reading &water = _probes.reading(Role::water);
   const ProbeBus::Reading &tote = _probes.reading(Role::tote);
   const ProbeBus::Reading &room = _probes.reading(Role::room);
@@ -126,6 +165,9 @@ void ControlTask::onReadings() {
   }
   status.relayOn = _heater.isOn();
   status.manualLeft_s = _bath.manual_time_left_s(now);
+  status.steadyDuty = _bath.steady_duty();
+  status.restored = _restored;
+  status.waitingForClock = _resume.waiting();
 
   {
     std::lock_guard<std::mutex> lock(_mutex);

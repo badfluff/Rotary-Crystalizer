@@ -57,6 +57,7 @@ static void onStatus(AsyncWebServerRequest *request) {
     run["number"] = s.plan->number;
     run["controller"] = controller.name;
     run["time_s"] = round(s.runTime_s);
+    run["waiting_for_clock"] = s.waitingForClock; // after a restart
     run["end_s"] = round(s.plan->recipe.end_s()); // 0 for a single target
   }
 
@@ -148,6 +149,10 @@ static void send(AsyncWebServerRequest *request, const ControlTask::Command &com
 // Heating can't start in a fault or without a water reading. Answers the request if so.
 static bool refusedToHeat(AsyncWebServerRequest *request) {
   const ControlTask::Status s = control->status();
+  if (!s.restored && logStore->available()) {
+    refuse(request, 503, "Still starting, try again in a few seconds");
+    return true;
+  }
   if (s.mode == bath::Mode::fault) {
     refuse(request, 409, "The heater is locked. Reset the fault first");
     return true;
