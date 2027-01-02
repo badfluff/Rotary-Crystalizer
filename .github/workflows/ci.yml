@@ -46,3 +46,5 @@ jobs:
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run pytest
+        env:
+          TEST_AUTOSTART: "yes"  # installs the server as a service for a moment

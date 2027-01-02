@@ -7,6 +7,10 @@ esp32 = "http://bath.local"
 # The folder of the database, seen from this file.
 data = "data"
 
+# The database is copied into data/backups every day. This can name a second folder for the copies,
+# better on another drive. It must exist. On Windows write 'E:\bath' with single quotes.
+backup = ""
+
 # The pages are at http://<this computer>:8000
 port = 8000
 

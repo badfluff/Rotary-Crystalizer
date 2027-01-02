@@ -1,6 +1,7 @@
 """The pages, and the addresses under /api that only show something."""
 
 import mimetypes
+import time
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
@@ -28,7 +29,7 @@ def _file(text, name):
     )
 
 
-def make_app(store, collector, live, background=()):
+def make_app(store, collector, live, background=(), backups=None):
     @asynccontextmanager
     async def lifespan(_):
         for task in background:
@@ -48,6 +49,17 @@ def make_app(store, collector, live, background=()):
     @app.get('/api/collector')
     def collector_state():
         return collector.state()
+
+    started = time.time()
+
+    @app.get('/api/server')
+    def server_state():
+        return {
+            'started': started,
+            'database': {'file': str(store.path), 'bytes': store.path.stat().st_size},
+            'collector': collector.state(),
+            'backups': backups and backups.state(),
+        }
 
     @app.get('/api/live')
     def live_state():
