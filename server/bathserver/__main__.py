@@ -41,7 +41,7 @@ def main():
             return
         settings = config.load(args.config)
         if args.install:
-            autostart.install(args.config)
+            autostart.install(args.config, settings.port)
             print('The server was started, and from now on starts with the computer.')
             print(f'The page is at http://localhost:{settings.port}')
             print(f'Its messages are in {settings.data / "server.log"}')

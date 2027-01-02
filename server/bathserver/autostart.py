@@ -6,9 +6,11 @@ only an administrator can set up. Linux: a service of systemd for your user, wit
 
 import getpass
 import os
+import socket
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 from xml.sax.saxutils import escape
 
@@ -90,10 +92,28 @@ def _administrator():
     return ctypes.windll.shell32.IsUserAnAdmin()
 
 
-def install(config: Path):
+def _in_use(port):
+    try:
+        with socket.create_connection(('127.0.0.1', port), timeout=2):
+            return True
+    except OSError:
+        return False
+
+
+def _wait_until_free(port):
+    """Windows takes a moment to stop a server."""
+    for _ in range(30):
+        if not _in_use(port):
+            return
+        time.sleep(1)
+    raise OSError(f'another program uses port {port}, perhaps a server that you started by hand')
+
+
+def install(config: Path, port: int):
     """Also starts the server now. If it is installed already, it is replaced and restarted."""
     config = config.resolve()
     uninstall()
+    _wait_until_free(port)
     if sys.platform == 'win32':
         user = f'{os.environ["USERDOMAIN"]}\\{os.environ["USERNAME"]}'
         with tempfile.TemporaryDirectory() as folder:

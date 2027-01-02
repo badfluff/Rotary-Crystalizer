@@ -165,12 +165,14 @@ def test_autostart(tmp_path):
     run('--install')
     try:
         assert _wait(lambda: _answers(port)), _what_happened(log)
+        assert _wait(lambda: 'Collecting failed' in log.read_text(encoding='utf-8'))
         run('--install')  # for example after an update
         assert _wait(lambda: _answers(port)), _what_happened(log)
     finally:
         run('--uninstall')
     assert _wait(lambda: not _answers(port))
-    assert 'Collecting failed' in log.read_text(encoding='utf-8')
+    text = log.read_text(encoding='utf-8')
+    assert text.count('Collecting from') == 2 and 'error while' not in text, text
     db = sqlite3.connect(folder / 'data' / 'bath.db')
     assert db.execute('PRAGMA quick_check').fetchone() == ('ok',)
     db.close()
