@@ -2,7 +2,7 @@
 
 ESP32-based hot-plate temperature controller for a small crystallization system.
 
-The project contains the firmware, the ESP32's own web page, and a tool that saves its log as CSV.
+The project contains the firmware, the ESP32's own web page, and a [server](server/README.md) for your computer that keeps the log for good.
 
 ## Features
 
@@ -41,6 +41,7 @@ The project contains the firmware, the ESP32's own web page, and a tool that sav
   - `script.js` - live values and commands
 - `tools/bath_log.py` - saves the ESP32's own log as CSV
 - `tools/start_run.py` - starts a run from a simulator scenario file
+- `server/` - collects the log on a computer. It has its own [README](server/README.md)
 - `analyze/` - analysis tools and logs
 
 ## Setup
@@ -169,7 +170,7 @@ Every reading in the log has 6 bytes for the controller's internal values, calle
 
 The ESP32 keeps every reading of about the last 9 hours in its own flash, whether or not anything is connected, and also through a restart or a power cut. A power cut costs at most the entry that was being written. If nobody has fetched the log for 3 hours, it keeps one reading in 10 seconds, so it lasts for more than 2 days in all.
 
-To save the log as a CSV file:
+The [server](server/README.md) collects the log by itself. To save it as a CSV file without the server:
 
 ```bash
 python3 tools/bath_log.py [host] [file.csv]

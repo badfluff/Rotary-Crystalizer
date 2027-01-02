@@ -7,3 +7,8 @@ analyze/
 src/Secrets.hpp
 tools/esp32_data.db
 __pycache__/
+server/bath.toml
+server/data/
+.venv/
+.pytest_cache/
+.ruff_cache/
