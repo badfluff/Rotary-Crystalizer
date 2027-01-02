@@ -114,6 +114,11 @@ class Live:
                 self._asked = self._clock()
             return self._state
 
+    def forget(self):
+        """After a change, so the next answer is a new one."""
+        with self._lock:
+            self._asked = None
+
 
 class Background:
     """Runs a `collect` again and again in its own thread."""

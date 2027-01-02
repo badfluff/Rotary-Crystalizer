@@ -17,27 +17,8 @@ from urllib.error import HTTPError
 from urllib.parse import quote
 from urllib.request import Request, urlopen
 
-
-def run_from_scenario(scenario):
-    """What POST /api/run takes. ValueError if the ESP32 can't do this scenario."""
-    setpoint = dict(scenario.get('setpoint', {}))
-    kind = setpoint.pop('kind', None)
-    if kind == 'recipe':
-        run = {'segments': setpoint['segments']}
-    elif kind == 'constant':
-        run = {'target': setpoint['T_C']}
-    elif kind == 'points' and 'file' not in setpoint:
-        run = {'points': {'t_h': setpoint['t_h'], 'T_C': setpoint['T_C']}}
-    else:
-        raise ValueError('[setpoint] must be a recipe, a constant, or points without a file')
-
-    controller = scenario.get('controller', {})
-    if 'file' in controller or 'param_set' in controller:
-        raise ValueError('[controller] must have a name, and its settings in [controller.params]')
-    if 'name' in controller:
-        run['controller'] = controller['name']
-    run['settings'] = controller.get('params', {})
-    return run
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'server'))
+from bathserver.recipes import from_scenario  # noqa: E402
 
 
 def send(host, path, content, password):
@@ -54,7 +35,7 @@ def main():
     args = parser.parse_args()
     host = (args.host if '://' in args.host else f'http://{args.host}').rstrip('/')
     try:
-        run = run_from_scenario(tomllib.loads(args.scenario.read_text(encoding='utf-8')))
+        run = from_scenario(tomllib.loads(args.scenario.read_text(encoding='utf-8')))
     except (OSError, KeyError, ValueError) as error:
         sys.exit(f'Can\'t use {args.scenario}: {error}')
 

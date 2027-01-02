@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Crystallizer – New run</title>
+    <link rel="stylesheet" href="vendor/uPlot.min.css">
+    <link rel="stylesheet" href="style.css">
+    <script src="vendor/uPlot.iife.min.js" defer></script>
+    <script type="module" src="new.js"></script>
+</head>
+<body>
+    <nav></nav>
+    <main>
+        <div id="notices"></div>
+        <h2>Recipe</h2>
+        <div class="row">
+            <label>Saved recipe <select id="savedRecipes"></select></label>
+            <label>Scenario file of the simulator <input type="file" id="scenario" accept=".toml"></label>
+            <label>Kind <select id="kind">
+                <option value="segments">steps, ramps and holds</option>
+                <option value="target">one temperature</option>
+                <option value="points" disabled>points from a file</option>
+            </select></label>
+        </div>
+        <div id="segments"></div>
+        <label id="targetField" hidden>Temperature, °C <input id="target" type="number" min="0" max="80" step="any" value="40"></label>
+        <p id="pointsText" hidden></p>
+        <p id="summary" class="lead"></p>
+        <div id="charts"></div>
+        <div class="row">
+            <label>Hold the run if the bath falls below the recipe by, °C <input id="holdBelow" type="number" min="0.2" max="80" step="any" value="0.5"></label>
+            <button type="button" id="saveRecipe">Save recipe…</button>
+            <button type="button" id="deleteRecipe" hidden>Delete saved recipe</button>
+        </div>
+
+        <h2>Controller</h2>
+        <div class="row">
+            <label>Controller <select id="controller"></select></label>
+            <label>Saved settings <select id="savedSettings"></select></label>
+        </div>
+        <p id="controllerText" class="quiet"></p>
+        <div id="settings" class="fields"></div>
+        <div class="row">
+            <button type="button" id="saveSettings">Save settings…</button>
+            <button type="button" id="deleteSettings" hidden>Delete saved settings</button>
+        </div>
+
+        <h2>Run sheet</h2>
+        <p class="quiet">Everything here can stay empty. You can fill it in later under Past runs.</p>
+        <div id="sheet" class="fields"></div>
+
+        <h2>Start</h2>
+        <button type="button" id="check">Check</button>
+        <ul id="checks"></ul>
+        <button type="button" id="start" class="main" hidden>Start the run</button>
+    </main>
+</body>
+</html>

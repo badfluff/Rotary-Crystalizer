@@ -1,5 +1,6 @@
 import {
-    byId, element, formatDuration, formatNumber, formatTime, get, repeat, showNotices,
+    askText, attempt, byId, element, formatDuration, formatNumber, formatTime, get, post, repeat,
+    settingFields, showNotices,
 } from './common.js';
 import { Charts, plotsOf } from './charts.js';
 
@@ -39,7 +40,7 @@ function noticesFor({ status, answered, problem }, collector) {
     }
     if (!status) return notices;
     if (!status.sensor_valid) notices.push('The water probe doesn\'t answer. The temperature is the last good one.');
-    if (status.fault !== 'none') notices.push(`The heater is locked: ${FAULTS[status.fault] ?? status.fault}. ${ESP32_PAGE}`);
+    if (status.fault !== 'none') notices.push(`The heater is locked: ${FAULTS[status.fault] ?? status.fault}.`);
     if (status.run?.hold in HOLDS) notices.push(HOLDS[status.run.hold]);
     if (status.run?.waiting_for_clock) notices.push('The run went on after a restart. The target waits until the ESP32 knows the time.');
     if (status.plug?.problem) notices.push(`Smart plug: ${status.plug.problem}.`);
@@ -62,6 +63,75 @@ function showValues(status) {
     }));
 }
 
+// --- What can be done now ---
+
+async function command(path, content) {
+    if (await attempt(() => post(path, content))) refreshValues();
+}
+
+const ACTIONS = {
+    Hold: () => command('/api/esp32/run/hold'),
+    'Continue from here': () => command('/api/esp32/run/continue'),
+    'Reheat…': async () => {
+        const rate = await askText('Warm up to where the recipe stopped, at °C per hour (up to 10). This dissolves a part of the crystal.', 'number');
+        if (rate !== null) command('/api/esp32/run/reheat', { rate_C_per_h: Number(rate) });
+    },
+    'New target…': async () => {
+        const target = await askText('New target, °C (0 to 80)', 'number');
+        if (target !== null) command('/api/target', { target: Number(target) });
+    },
+    'End run': () => {
+        if (confirm('End the run and switch the heater off? It can\'t be continued.')) command('/api/esp32/stop');
+    },
+    'Stop heating': () => command('/api/esp32/stop'),
+    'Unlock the heater': () => {
+        if (confirm('Have you found out why the heater was locked?')) command('/api/esp32/fault/reset');
+    },
+};
+
+function possibleActions({ control_mode: mode, run: current }) {
+    if (mode === 'fault') return ['Unlock the heater'];
+    if (mode === 'manual') return ['Stop heating'];
+    if (!current) return [];
+    if (!(current.end_s > 0)) return ['New target…', 'End run'];
+    if (current.hold in HOLDS) return ['Continue from here', 'Reheat…', 'End run'];
+    return current.hold === 'none' ? ['Hold', 'End run'] : ['End run'];
+}
+
+let actionsShown = null;
+
+function showActions(status) {
+    const names = possibleActions(status);
+    // Only when they change, so a button doesn't disappear while you press it.
+    if (`${names}` === actionsShown) return;
+    actionsShown = `${names}`;
+    byId('actions').replaceChildren(...names.map((name) => {
+        const button = element('button', name, name === 'End run' || name === 'Stop heating' ? 'danger' : '');
+        button.addEventListener('click', ACTIONS[name]);
+        return button;
+    }));
+}
+
+let settingsRead = null; // gives what is in the form
+let settingsBefore = {};
+
+async function loadSettings() {
+    const [now, controllers] = await Promise.all([get('/api/esp32/run'), get('/api/esp32/controllers')]);
+    if (!now) return;
+    settingsRead = settingFields(byId('changeFields'), controllers.find((c) => c.name === now.controller), now.settings);
+    settingsBefore = settingsRead();
+}
+byId('change').addEventListener('toggle', () => byId('change').open && attempt(loadSettings));
+byId('changeForm').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    await attempt(async () => {
+        const changed = Object.entries(settingsRead()).filter(([name, value]) => value !== settingsBefore[name]);
+        if (!changed.length) throw new Error('No setting is different.');
+        await post('/api/esp32/run/settings', Object.fromEntries(changed));
+        await loadSettings();
+    });
+});
+
 async function refreshValues() {
     try {
         const [live, collector] = await Promise.all([get('/api/live'), get('/api/collector')]);
@@ -69,8 +139,6 @@ async function refreshValues() {
         byId('collector').textContent = collector.last_answer === null ? ''
             : `${collector.last_entry.toLocaleString()} log entries, the last collected ${formatTime(collector.last_answer)}.`;
         const { status } = live;
-        byId('answer').hidden = !status || (status.fault === 'none' && !(status.run?.hold in HOLDS));
-        byId('esp32').href = live.address;
         run = status?.run ?? null;
         byId('span').querySelector('[value=run]').disabled = !run;
         byId('mode').hidden = !status;
@@ -79,6 +147,9 @@ async function refreshValues() {
         byId('progress').hidden = !(run?.end_s > 0);
         if (run?.end_s > 0) byId('progress').value = Math.min(run.time_s / run.end_s, 1);
         showValues(status);
+        showActions(status);
+        byId('change').hidden = !run;
+        if (!run) byId('change').open = false;
     } catch (error) {
         showNotices([error.message]);
     }

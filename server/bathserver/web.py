@@ -1,4 +1,4 @@
-"""The pages, and the addresses under /api that they use. Nothing here changes anything yet."""
+"""The pages, and the addresses under /api that only show something."""
 
 import mimetypes
 from contextlib import asynccontextmanager
@@ -60,10 +60,6 @@ def make_app(store, collector, live, background=()):
             raise HTTPException(400, 'Give a run, or a start and an end')
         return view(store, None if run is None else find(run), start, end)
 
-    @app.get('/runs')
-    def runs_page():
-        return FileResponse(STATIC / 'runs.html')
-
     @app.get('/api/runs')
     def runs():
         return store.runs()
@@ -82,5 +78,15 @@ def make_app(store, collector, live, background=()):
         text = export.time_csv(store, int(start.timestamp()), int(end.timestamp()))
         return _file(text, f'bath_{start.astimezone():%Y-%m-%d_%H-%M}.csv')
 
-    app.mount('/', StaticFiles(directory=STATIC, html=True))
     return app
+
+
+def add_pages(app):
+    """Last, because it takes every address that is left."""
+
+    def page(name):
+        return lambda: FileResponse(STATIC / f'{name}.html')
+
+    for name in ('new', 'manual', 'runs', 'settings'):
+        app.get(f'/{name}', include_in_schema=False)(page(name))
+    app.mount('/', StaticFiles(directory=STATIC, html=True))

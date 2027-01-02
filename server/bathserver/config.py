@@ -10,6 +10,8 @@ class Config:
     esp32: str = 'http://bath.local'
     data: Path = Path('data')
     port: int = 8000
+    password: str = ''  # for changes on the pages. Empty: nobody can change anything
+    esp32_password: str = ''
 
 
 def load(path: Path) -> Config:
@@ -27,8 +29,13 @@ def load(path: Path) -> Config:
         raise ValueError('data must be the name of a folder')
     if type(port) is not int or not 0 < port < 65536:
         raise ValueError('port must be a number from 1 to 65535')
+    passwords = {n: content.get(n, '') for n in ('password', 'esp32_password')}
+    for name, value in passwords.items():
+        if not isinstance(value, str) or 0 < len(value) < 8:
+            raise ValueError(f'{name} must be a text with at least 8 characters, or ""')
     return Config(
         esp32=(esp32 if '://' in esp32 else f'http://{esp32}').rstrip('/'),
         data=path.resolve().parent / data,
         port=port,
+        **passwords,
     )

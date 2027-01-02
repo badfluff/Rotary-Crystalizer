@@ -10,13 +10,20 @@
     <script type="module" src="live.js"></script>
 </head>
 <body>
-    <nav><strong>Crystallizer</strong> <a href="/" aria-current="page">Live</a> <a href="/runs">Past runs</a></nav>
+    <nav></nav>
     <main>
         <div id="notices"></div>
-        <p id="answer" hidden>You can answer on <a id="esp32">the ESP32's own page</a>.</p>
         <p id="mode" class="lead">Asking the ESP32…</p>
         <progress id="progress" max="1" hidden></progress>
         <dl id="values" class="tiles"></dl>
+        <div id="actions" class="row"></div>
+        <details id="change" hidden>
+            <summary>Change the settings of this run</summary>
+            <form id="changeForm">
+                <div id="changeFields" class="fields"></div>
+                <button>Apply</button>
+            </form>
+        </details>
         <div class="row">
             <label>Show <select id="span">
                 <option value="3600">the last hour</option>

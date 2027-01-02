@@ -199,7 +199,7 @@ def test_settings_are_those_of_now(esp, store, collector):
     esp.start_run()
     esp.advance(3)
     collector.collect()
-    esp.change_kp(0.2)
+    esp.change('Kp', 0.2)
     collector.collect()
     assert store.runs()[0]['settings']['Kp'] == 0.2
     change = [e for e, _ in store.entries_of_run(store.runs()[0]['id']) if e.type == lf.CHANGE]

@@ -162,6 +162,16 @@ export class Charts {
 const has = (values) => values.some((v) => v !== null);
 const percent = (values) => values.map((v) => v && v * 100);
 
+// The plot for a recipe that hasn't started, from the answer of /api/recipe.
+export const plotsOfRecipe = ({ hours, target }) => [{
+    title: 'Target, °C',
+    unit: ' °C',
+    decimals: 2,
+    smallest: 1,
+    data: [hours, target],
+    series: [{ label: 'Target', color: '--series-2' }],
+}];
+
 // The plots for one run or one span of time, from the answer of /api/view.
 export function plotsOf({ curves: { time, series }, plug }) {
     const { temperature, target, T_tote: tote, T_room: room, heating_power: power, ...own } = series;
