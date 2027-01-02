@@ -4,7 +4,7 @@ import logging
 import threading
 import time
 
-from .device import plug_watts
+from .device import Refused, plug_watts
 
 PERIOD_S = 5
 LONGEST_WAIT_S = 30
@@ -21,6 +21,7 @@ class Collector:
         self._clock = clock
         self._failures = 0
         self.problem = ''  # empty while the ESP32 answers
+        self.reached = True  # whether the ESP32 itself answered, also with something wrong
         self.last_answer = None  # seconds since 1970
         self.log, self.last = store.position()
 
@@ -47,6 +48,7 @@ class Collector:
             if not self.problem:
                 say.warning('Collecting failed, trying again: %s', error)
             self.problem = str(error) or type(error).__name__
+            self.reached = isinstance(error, Refused) or not isinstance(error, OSError)
             return min(PERIOD_S * 2 ** (self._failures - 1), LONGEST_WAIT_S)
         if self.problem:
             say.info('The ESP32 answers again, %d new entries', added.new)
@@ -90,7 +92,8 @@ class PlugReader:
 
 
 class Live:
-    """What the ESP32 says about this moment. It is only asked while someone has the page open."""
+    """What the ESP32 says about this moment. It is only asked when someone
+    has the page open, and for the alerts."""
 
     AGE_S = 1.5  # several open pages share an answer
 

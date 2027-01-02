@@ -5,6 +5,7 @@ import pytest
 from fake_esp32 import NOW, PASSWORD, serve
 from fastapi.testclient import TestClient
 
+from bathserver.alerts import Sender
 from bathserver.collector import Collector, Live
 from bathserver.control import add_control
 from bathserver.device import Device
@@ -27,7 +28,9 @@ def network(esp):
 def make_client(store, esp, device, password=PAGE_PASSWORD):
     collector, live = Collector(device, store), Live(device)
     app = make_app(store, collector, live)
-    add_control(app, password, device, store, collector, live, clock=lambda: esp.now)
+    add_control(
+        app, password, device, store, collector, live, Sender(store, ''), clock=lambda: esp.now
+    )
     client = TestClient(app, headers={'X-Password': quote(PAGE_PASSWORD, safe='')})
     client.collect = collector.collect
     return client
@@ -54,6 +57,7 @@ def test_every_change_needs_the_password(client, esp, store, monkeypatch):
         ('target', {'target': 40}),
         ('start', {'run': RUN}),
         ('runs/1', {}),
+        ('alerts/test', {}),
         ('saved/recipe', {'name': 'x', 'content': RUN}),
     ]
     only_ask = {'/api/recipe', '/api/scenario', '/api/checks'}

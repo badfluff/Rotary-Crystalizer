@@ -16,3 +16,7 @@ password = ""
 
 # The ESP32's command password from src/Secrets.hpp. Only this server uses it.
 esp32_password = ""
+
+# The channel in the ntfy app for alerts, such as a silent ESP32. It can be the same as NTFY_CHANNEL
+# in src/Secrets.hpp. Anyone who knows it can read the messages, so make up a long one.
+ntfy_channel = ""

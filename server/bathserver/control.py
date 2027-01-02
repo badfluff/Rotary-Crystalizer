@@ -84,7 +84,7 @@ def _recipe(action):
         raise HTTPException(400, str(error)) from error
 
 
-def add_control(app, password, device, store, collector, live, clock=time.time):
+def add_control(app, password, device, store, collector, live, sender, clock=time.time):
     async def check_password(x_password: Annotated[str, Header()] = ''):
         if not password:
             raise HTTPException(403, 'bath.toml has no password, so nothing can be changed here')
@@ -157,6 +157,18 @@ def add_control(app, password, device, store, collector, live, clock=time.time):
             if error.status_code != 504:
                 store.expect_nothing()
             raise
+
+    # --- Alerts of this server ---
+
+    @app.get('/api/alerts')
+    def alerts():
+        return {**sender.state(), 'last': store.alerts(20)}
+
+    @app.post('/api/alerts/test', dependencies=locked)
+    def test_alert():
+        problem = sender.test()
+        if problem:
+            raise HTTPException(502, problem)
 
     # --- The database ---
 
