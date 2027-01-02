@@ -9,12 +9,14 @@ from fastapi.testclient import TestClient
 
 from bathserver import config
 from bathserver.collector import Live
-from bathserver.web import make_app
+from bathserver.web import add_pages, make_app
 
 
 @pytest.fixture
 def client(esp, store, collector):
-    return TestClient(make_app(store, collector, Live(esp)))
+    app = make_app(store, collector, Live(esp))
+    add_pages(app)
+    return TestClient(app)
 
 
 def rows(answer):

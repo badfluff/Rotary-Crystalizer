@@ -81,7 +81,7 @@ def test_events_of_a_run(esp, collector, client):
     esp.advance(10)
     esp.start_run()
     esp.advance(10)
-    esp.change_kp(0.2)
+    esp.change('Kp', 0.2)
     esp.advance(10)
     esp.hold('too_cold')
     esp.advance(10)

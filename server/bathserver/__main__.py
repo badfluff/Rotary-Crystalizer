@@ -10,9 +10,10 @@ import uvicorn
 
 from . import config
 from .collector import Background, Collector, Live, PlugReader
+from .control import add_control
 from .device import Device
 from .store import Store
-from .web import make_app
+from .web import add_pages, make_app
 
 
 def main():
@@ -28,7 +29,7 @@ def main():
     except (OSError, ValueError, tomllib.TOMLDecodeError) as error:
         sys.exit(f"Can't start: {error}")
 
-    device = Device(settings.esp32)
+    device = Device(settings.esp32, settings.esp32_password)
     collector = Collector(device, store)
     background = [
         Background(collector.collect, 'collector'),
@@ -36,7 +37,12 @@ def main():
     ]
     logging.info('Collecting from %s into %s', settings.esp32, store.path)
     logging.info('The page is at http://localhost:%d', settings.port)
-    app = make_app(store, collector, Live(device), background)
+    if not settings.password:
+        logging.info('bath.toml has no password, so nothing can be changed on the pages')
+    live = Live(device)
+    app = make_app(store, collector, live, background)
+    add_control(app, settings.password, device, store, collector, live)
+    add_pages(app)
     uvicorn.run(app, host='0.0.0.0', port=settings.port, log_level='warning')
 
 

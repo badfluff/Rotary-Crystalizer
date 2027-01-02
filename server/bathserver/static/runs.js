@@ -1,4 +1,6 @@
-import { byId, element, formatDuration, formatTime, get, showNotices } from './common.js';
+import {
+    attempt, byId, element, formatDuration, formatTime, get, post, sheetFields, showNotices,
+} from './common.js';
 import { Charts, plotsOf, plotsOfSeveral } from './charts.js';
 
 const MOST = 8; // there are 8 colors that can be told apart
@@ -37,7 +39,7 @@ function showRuns() {
             go(ids.length ? `runs=${ids}` : '');
         });
         row.insertCell().append(tick);
-        for (const text of [run.number, run.controller ?? 'unknown', formatTime(run.start), length(run),
+        for (const text of [run.number, run.name || '–', run.controller ?? 'unknown', formatTime(run.start), length(run),
             run.lost_readings || 'none']) {
             row.insertCell().textContent = text;
         }
@@ -49,7 +51,7 @@ function showRuns() {
 }
 
 const length = (run) => (run.start === null ? 'unknown' : formatDuration(run.end - run.start));
-const name = (run) => `Run ${run.number}, ${formatTime(run.start)}`;
+const name = (run) => [`Run ${run.number}`, run.name, formatTime(run.start)].filter(Boolean).join(', ');
 
 function table(rows) {
     const t = element('table', '', 'list');
@@ -97,7 +99,7 @@ async function draw(from, to) {
     try {
         if (selected.length > 1) {
             const views = await Promise.all(selected.map(async (run) => ({
-                label: `Run ${run.number}`,
+                label: run.name || `Run ${run.number}`,
                 start: run.start,
                 view: await (part ? view(run, run.start + from * 3600, run.start + to * 3600) : view(run)),
             })));
@@ -123,6 +125,19 @@ async function draw(from, to) {
 const charts = new Charts(byId('charts'), draw);
 byId('back').addEventListener('click', () => draw());
 
+let readSheet = null;
+
+function showSheet() {
+    byId('sheetForm').hidden = shown.runs.length !== 1;
+    if (shown.runs.length === 1) readSheet = sheetFields(byId('sheet'), shown.runs[0]);
+}
+
+byId('sheetForm').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const [run] = shown.runs;
+    if (await attempt(() => post(`/api/runs/${run.id}`, readSheet()))) refresh();
+});
+
 async function refresh() {
     try {
         runs = await get('/api/runs');
@@ -132,6 +147,7 @@ async function refresh() {
     }
     readAddress();
     showRuns();
+    showSheet();
     const { runs: selected, start, end } = shown;
     const span = selected.length === 0 && end > start;
     byId('view').hidden = !selected.length && !span;

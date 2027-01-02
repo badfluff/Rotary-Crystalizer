@@ -9,3 +9,10 @@ data = "data"
 
 # The pages are at http://<this computer>:8000
 port = 8000
+
+# For every change on the pages, such as starting a run. Make one up, with at least 8 characters, and
+# enter it once on each device. Empty: the pages only show things.
+password = ""
+
+# The ESP32's command password from src/Secrets.hpp. Only this server uses it.
+esp32_password = ""

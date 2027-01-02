@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Crystallizer – Manual</title>
+    <link rel="stylesheet" href="style.css">
+    <script type="module" src="manual.js"></script>
+</head>
+<body>
+    <nav></nav>
+    <main>
+        <div id="notices"></div>
+        <p>Heats with a fixed power, without a controller. The heater goes off at the temperature limit or when the time is over.</p>
+        <p id="state" class="lead"></p>
+        <form id="form">
+            <div class="fields">
+                <label>Power, % <input name="power" type="number" min="0" max="100" step="any" required></label>
+                <label>Off at this water temperature, °C <input name="max_temperature" type="number" min="1" max="80" step="any" required></label>
+                <label>Off after, minutes <input name="minutes" type="number" min="1" max="1440" step="any" required></label>
+            </div>
+            <div class="row">
+                <button class="main">Start</button>
+                <button type="button" id="stop" class="danger">Stop heating</button>
+            </div>
+        </form>
+    </main>
+</body>
+</html>

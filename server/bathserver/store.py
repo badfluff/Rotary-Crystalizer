@@ -8,8 +8,9 @@ from pathlib import Path
 
 from .log_format import CLOCK, START, decode
 
-VERSION = 1
-SCHEMA = """
+# The database has a version. _UPGRADES[n] brings one from version n to n + 1.
+_UPGRADES = [
+    """
 -- The ESP32 gives its log a random name. It gets a new one when the log starts anew at number 1.
 CREATE TABLE logs (
     id INTEGER PRIMARY KEY,
@@ -52,7 +53,27 @@ CREATE TABLE plug (
     time INTEGER PRIMARY KEY,
     watts REAL NOT NULL
 );
-"""
+""",
+    """
+ALTER TABLE runs ADD COLUMN name TEXT NOT NULL DEFAULT '';
+ALTER TABLE runs ADD COLUMN sheet TEXT NOT NULL DEFAULT '{}';  -- JSON: what you wrote down about it
+-- The name and sheet of a run that was just started. It gets them when its first entry arrives.
+CREATE TABLE expected (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    time INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    sheet TEXT NOT NULL
+);
+-- Recipes and settings of controllers that were saved on the New run page.
+CREATE TABLE saved (
+    kind TEXT NOT NULL,
+    name TEXT NOT NULL,
+    content TEXT NOT NULL,  -- JSON
+    PRIMARY KEY (kind, name)
+);
+""",
+]
+VERSION = len(_UPGRADES)
 
 
 @dataclass(frozen=True)
@@ -74,7 +95,8 @@ class Store:
             if version == 0:
                 # Lets the pages read while the collector writes. The file remembers it.
                 db.execute('PRAGMA journal_mode = WAL')
-                db.executescript(f'BEGIN; {SCHEMA} PRAGMA user_version = {VERSION}; COMMIT;')
+            for n in range(version, VERSION):
+                db.executescript(f'BEGIN; {_UPGRADES[n]} PRAGMA user_version = {n + 1}; COMMIT;')
 
     @contextmanager
     def _open(self):
@@ -149,6 +171,41 @@ class Store:
     def add_plug(self, time, watts):
         with self._write() as db:
             db.execute('INSERT OR REPLACE INTO plug VALUES (?, ?)', (int(time), watts))
+
+    # --- What you write down ---
+
+    def expect_run(self, time, name, sheet):
+        """Before a run is started: its name and sheet, for when its first entry arrives."""
+        with self._write() as db:
+            db.execute(
+                'INSERT OR REPLACE INTO expected VALUES (1, ?, ?, ?)',
+                (int(time), name, json.dumps(sheet)),
+            )
+
+    def expect_nothing(self):
+        with self._write() as db:
+            db.execute('DELETE FROM expected')
+
+    def describe_run(self, id, name, sheet):
+        with self._write() as db:
+            db.execute(
+                'UPDATE runs SET name = ?, sheet = ? WHERE id = ?', (name, json.dumps(sheet), id)
+            )
+
+    def saved(self, kind):
+        """Name -> content."""
+        with self._open() as db:
+            rows = db.execute(
+                'SELECT name, content FROM saved WHERE kind = ? ORDER BY name', (kind,)
+            )
+            return {r['name']: json.loads(r['content']) for r in rows}
+
+    def save(self, kind, name, content):
+        """Replaces what has the same name. Without content, it is deleted."""
+        with self._write() as db:
+            db.execute('DELETE FROM saved WHERE kind = ? AND name = ?', (kind, name))
+            if content is not None:
+                db.execute('INSERT INTO saved VALUES (?, ?, ?)', (kind, name, json.dumps(content)))
 
     # --- Reading ---
 
@@ -256,6 +313,8 @@ def _run(row):
     return {
         'id': row['id'],
         'number': row['number'],
+        'name': row['name'],
+        'sheet': json.loads(row['sheet']),
         'controller': record.get('controller'),
         'settings': record.get('settings', {}),
         'pieces': record.get('pieces', []),
@@ -286,6 +345,10 @@ def _add_runs(db, log, head, numbers):
             if known:
                 ids[number] = known['id']
                 continue
+        new = not db.execute(
+            'SELECT 1 FROM runs WHERE log = ? AND number = ? AND start_time = ?',
+            (log, number, start),
+        ).fetchone()
         table = tables.get((record['controller'], record['layout'])) if record else None
         ids[number] = db.execute(
             # The settings in the record are those of now. If the firmware has another table now,
@@ -295,7 +358,21 @@ def _add_runs(db, log, head, numbers):
             'controller_data = coalesce(excluded.controller_data, controller_data) RETURNING id',
             (log, number, start, _text(record), _text(table)),
         ).fetchone()[0]
+        if new and record:
+            _take_expected(db, ids[number], start)
     return ids
+
+
+def _take_expected(db, run, start_time):
+    """Gives a new run the name and sheet that were entered when it was started."""
+    expected = db.execute('SELECT * FROM expected').fetchone()
+    # Otherwise it is another run, for example one from while the server was off.
+    if expected and (start_time == 0 or -120 <= start_time - expected['time'] <= 600):
+        db.execute(
+            'UPDATE runs SET name = ?, sheet = ? WHERE id = ?',
+            (expected['name'], expected['sheet'], run),
+        )
+        db.execute('DELETE FROM expected')
 
 
 def _add_gaps(db, log, previous, oldest, numbers):

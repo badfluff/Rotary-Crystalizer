@@ -10,14 +10,14 @@
     <script type="module" src="runs.js"></script>
 </head>
 <body>
-    <nav><strong>Crystallizer</strong> <a href="/">Live</a> <a href="/runs" aria-current="page">Past runs</a></nav>
+    <nav></nav>
     <main>
         <div id="notices"></div>
         <p id="noRuns" hidden>No runs yet.</p>
         <div class="scroll">
             <table id="runs" hidden>
                 <thead>
-                    <tr><th>Show</th><th>Run</th><th>Controller</th><th>Start</th><th>Length</th><th>Readings lost</th><th></th></tr>
+                    <tr><th>Show</th><th>Run</th><th>Name</th><th>Controller</th><th>Start</th><th>Length</th><th>Readings lost</th><th></th></tr>
                 </thead>
                 <tbody></tbody>
             </table>
@@ -38,6 +38,11 @@
             <button id="back" type="button" hidden>Show everything</button>
             <div id="charts"></div>
             <div id="details"></div>
+            <form id="sheetForm" hidden>
+                <h3>Run sheet</h3>
+                <div id="sheet" class="fields"></div>
+                <button>Save</button>
+            </form>
         </section>
     </main>
 </body>
