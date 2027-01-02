@@ -1,0 +1,11 @@
+# Copy this file to bath.toml and change what you need. bath.toml stays out of Git.
+
+# The ESP32. If bath.local isn't found, or answers slowly, write its address, such as
+# "http://192.168.1.40".
+esp32 = "http://bath.local"
+
+# The folder of the database, seen from this file.
+data = "data"
+
+# The pages are at http://<this computer>:8000
+port = 8000

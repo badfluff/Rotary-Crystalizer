@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Crystallizer log</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <main>
+        <h1>Crystallizer log</h1>
+        <p id="collector">Loading…</p>
+
+        <h2>Runs</h2>
+        <p id="noRuns" hidden>No runs yet.</p>
+        <div class="scroll">
+            <table id="runs" hidden>
+                <thead>
+                    <tr><th>Run</th><th>Controller</th><th>Start</th><th>Length</th><th>Readings lost</th><th></th></tr>
+                </thead>
+                <tbody></tbody>
+            </table>
+        </div>
+
+        <h2>Readings between two times</h2>
+        <p>Also has what was measured without a run, for example in manual mode.</p>
+        <form action="api/readings.csv">
+            <label>From <input type="datetime-local" name="start" required></label>
+            <label>To <input type="datetime-local" name="end" required></label>
+            <button>Download CSV</button>
+        </form>
+    </main>
+    <script src="script.js"></script>
+</body>
+</html>

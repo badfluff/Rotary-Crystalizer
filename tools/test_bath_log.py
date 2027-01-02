@@ -10,6 +10,7 @@ from datetime import datetime
 from unittest import mock
 
 import bath_log
+from bathserver import log_format
 
 # The same text as in test/test_run_record/test_main.cpp.
 HEAD = json.loads(
@@ -31,7 +32,7 @@ SHARED = bytes.fromhex('52bc0000a0ee326b0e0003000107f7a4102880190080002de110ee01
 def entry(number, time, kind, flags, content, boot=1, run=0):
     head = struct.pack('<IIHHBB', number, time, boot, run, kind, flags)
     content = content.ljust(16, b'\0')
-    check = bath_log.checksum(head + b'\0\0' + content)
+    check = log_format.checksum(head + b'\0\0' + content)
     return head + struct.pack('<H', check) + content
 
 
@@ -41,7 +42,7 @@ def reading(number, time, flags, water):
 
 class BathLogTest(unittest.TestCase):
     def test_format_is_the_same_as_in_the_firmware(self):
-        e = bath_log.decode(SHARED)
+        e = log_format.decode(SHARED)
         self.assertEqual((e.number, e.time, e.boot, e.run, e.clock_set),
                          (48210, 1798500000, 14, 3, True))
         self.assertEqual(e.values['temperature'], 40.0625)
@@ -49,7 +50,8 @@ class BathLogTest(unittest.TestCase):
         self.assertTrue(math.isnan(e.values['T_room']))
         self.assertEqual(e.values['target'], 45)
         self.assertEqual(e.values['heating_power'], 0.4321)
-        self.assertEqual(bath_log.Converter(HEAD).controller_data(e),
+        self.assertEqual(log_format.decode_controller_data(
+            e.values['controller_data'], bath_log.Converter(HEAD).table(e)),
                          {'p_term': 0.494, 'i_term': -0.05, 'd_term': 0.01})
         self.assertEqual((e.values['relay_on'], e.values['control_mode'], e.values['fault']),
                          (1, 'running', 'none'))
@@ -59,10 +61,10 @@ class BathLogTest(unittest.TestCase):
             broken = bytearray(SHARED)
             broken[i] ^= 4
             with self.assertRaises(ValueError):
-                bath_log.decode(bytes(broken))
+                log_format.decode(bytes(broken))
 
     def test_times_from_before_the_clock_was_set(self):
-        entries = bath_log.decode_all(
+        entries = log_format.decode_all(
             reading(1, 5, 0, 0) +
             entry(2, 1798500000, bath_log.CLOCK, 1, struct.pack('<I', 30)) +
             reading(3, 1798500000, 1, 0) + entry(4, 7, bath_log.START, 0, b'', boot=2))
@@ -72,11 +74,11 @@ class BathLogTest(unittest.TestCase):
         self.assertFalse(entries[3].clock_set)  # another start, whose clock was never set
 
     def test_rows(self):
-        entries = bath_log.decode_all(
-            reading(7, 1798500000, 1, 40 * 256) + reading(8, 1798500001, 1, bath_log.MISSING))
+        entries = log_format.decode_all(
+            reading(7, 1798500000, 1, 40 * 256) + reading(8, 1798500001, 1, log_format.MISSING))
         converter = bath_log.Converter(HEAD)
         first, second = (dict(zip(converter.columns, row)) for row in converter.rows(entries))
-        self.assertEqual(first['timestamp'], datetime.fromtimestamp(1798500000).isoformat())
+        self.assertEqual(first['timestamp'], datetime.fromtimestamp(1798500000).astimezone().isoformat())
         self.assertEqual((first['temperature'], first['sensor_valid']), (40, 1))
         self.assertEqual((second['temperature'], second['sensor_valid']), (40, 0))
 
@@ -94,21 +96,21 @@ class BathLogTest(unittest.TestCase):
         head['runs'] += [{**head['runs'][0], 'number': 4, 'controller': 'other', 'layout': 5},
                          {**head['runs'][0], 'number': 5, 'controller': 'bang_bang', 'layout': 0},
                          {**head['runs'][0], 'number': 6, 'layout': 1}]  # from an older table
-        pid = struct.pack('<8h', 0, 0, 0, 0, 0, 1500, bath_log.MISSING, -20)
+        pid = struct.pack('<8h', 0, 0, 0, 0, 0, 1500, log_format.MISSING, -20)
         other = struct.pack('<5hfb', 0, 0, 0, 0, 0, 0.25, -3)
-        entries = bath_log.decode_all(b''.join(
+        entries = log_format.decode_all(b''.join(
             entry(i + 1, 5, bath_log.READING, 0, content, run=run)
             for i, (run, content) in enumerate([(3, pid), (4, other), (5, pid), (6, pid), (7, pid), (0, pid)])))
         converter = bath_log.Converter(head)
-        self.assertEqual(converter.data_columns, ['p_term', 'i_term', 'd_term', 'level', 'state'])
+        self.assertEqual(converter.reading_rows.data_columns, ['p_term', 'i_term', 'd_term', 'level', 'state'])
         nothing = [None] * 5
         self.assertEqual([row[-5:] for row in converter.rows(entries)],
                          [[1.5, None, -0.02, None, None], [None, None, None, 0.25, -3]] + [nothing] * 4)
 
     def test_runs_and_changes_are_described(self):
         change = struct.pack('<ffB', 0.5, 0.25, 2)
-        entries = bath_log.decode_all(
-            entry(1, 5, bath_log.STATE, 0, b'', run=3) + entry(2, 5, bath_log.CHANGE, 0, change, run=3) +
+        entries = log_format.decode_all(
+            entry(1, 5, log_format.STATE, 0, b'', run=3) + entry(2, 5, bath_log.CHANGE, 0, change, run=3) +
             entry(3, 5, bath_log.CHANGE, 0, change, run=9))
         out = io.StringIO()
         described = set()
@@ -135,7 +137,7 @@ class BathLogTest(unittest.TestCase):
             n = next(numbers, None)
             if n is None:
                 return {**HEAD, 'name': 'other'}, []
-            return HEAD, bath_log.decode_all(reading(n, 1798500000 + n, 1, n * 256))
+            return HEAD, log_format.decode_all(reading(n, 1798500000 + n, 1, n * 256))
 
         out = io.StringIO()
         with mock.patch.object(bath_log, 'download', download), \

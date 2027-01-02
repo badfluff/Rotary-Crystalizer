@@ -30,3 +30,19 @@ jobs:
           { echo '### Firmware size'; echo '```'; grep -E '^(RAM|Flash):' build.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: Build the web page image
         run: pio run -t buildfs
+
+  server:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --locked
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run pytest
