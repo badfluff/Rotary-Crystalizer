@@ -47,7 +47,26 @@ function showServerAlerts({ configured, problem, last }) {
     }));
 }
 
+function showServer({ started, database, collector, backups }) {
+    const size = (bytes) => `${formatNumber(bytes / 1e6, 1, ' MB')}`;
+    const rows = [
+        ['Running since', formatTime(started)],
+        ['Log collected', collector.last_answer === null ? 'not since the start' : formatTime(collector.last_answer)],
+        ['Database', `${size(database.bytes)}, ${database.file}`],
+        ...backups.folders.map(({ folder, copies, last, bytes }) => ['Backup',
+            last === null ? `none in ${folder}` : `${formatTime(last)}, ${size(bytes)}, ${copies} kept in ${folder}`]),
+    ];
+    if (collector.problem) rows.splice(2, 0, ['', `Problem: ${collector.problem}`]);
+    if (backups.problem) rows.push(['', `Problem: ${backups.problem}`]);
+    byId('server').replaceChildren(...rows.map((cells) => {
+        const row = document.createElement('tr');
+        row.append(...cells.map((text) => element('td', text)));
+        return row;
+    }));
+}
+
 async function refresh() {
+    get('/api/server').then(showServer, () => {});
     get('/api/alerts').then(showServerAlerts, () => {}); // also if the ESP32 is silent
     try {
         const [{ status, problem }, { probes }] = await Promise.all([get('/api/live'), get('/api/esp32/probes')]);

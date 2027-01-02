@@ -23,6 +23,39 @@ The passwords travel over your Wi-Fi without encryption, so don't use one that y
 
 If the ESP32 isn't found, write its address instead of `bath.local` in `bath.toml`. That file and the folder `data` stay out of Git.
 
+## Let it start with the computer
+
+First start it by hand once, as above, and open the page from your phone. That way Windows asks about the firewall, which it can't do for a server in the background. Stop it with Ctrl+C, then:
+
+```bash
+uv run bathserver --install
+```
+
+- **Windows:** open PowerShell with "Run as administrator" for this. It makes a task for the Task Scheduler that starts with Windows, before anyone logs in, and without a window. A PC that sleeps collects nothing, so turn off sleep in the Windows power settings during a run.
+- **Linux, Raspberry Pi:** it makes a systemd service for your user, without sudo.
+
+If the server ever crashes, it is started again within about a minute. Its messages are in `data/server.log`. The Settings page shows since when it has been running, and when it last collected the log and made a backup.
+
+After a change in `bath.toml`, run `uv run bathserver --install` again. To stop the server and no longer start it, run `uv run bathserver --uninstall`. The data stays.
+
+**Update:**
+
+```bash
+uv run bathserver --uninstall
+git pull
+uv run bathserver --install
+```
+
+The ESP32 keeps the log meanwhile, and a run goes on.
+
+## Backups
+
+Once a day the server copies the database into `data/backups`, and it keeps the last 14 copies. That helps against a damaged file, but not against a broken drive. For that, write a folder on another drive into `bath.toml` as `backup`. It gets the same copies. If the drive isn't connected, the Settings page says so, and the server tries again every hour.
+
+**Go back to a backup:** run `uv run bathserver --uninstall`, rename `data/bath.db`, and delete `data/bath.db-wal` and `data/bath.db-shm` if they are there. Copy the backup to `data/bath.db`, and install again. The server then asks the ESP32 for everything after the backup that it still has.
+
+**Move to another computer:** uninstall the server on the old one, so that only one of them sends alerts. Copy `bath.toml` and the folder `data` into `server/` on the new one, and install it there.
+
 ## Try it without the ESP32
 
 ```bash
@@ -46,7 +79,7 @@ Then start `uv run bathserver data/try.toml`. Its database stays apart from the 
 - **New run:** put a recipe together from steps, ramps and holds, take one temperature, or open a scenario file of the simulator. Pick a controller and its settings. Recipes and settings can be saved for the next time. **Check** looks at the probes, the plug and the log before you can start. Only what the ESP32 would refuse keeps you from starting.
 - **Manual:** a fixed heater power, with a temperature limit and a time limit.
 - **Past runs:** tick one run to see its plots, its recipe and settings, and what happened, such as restarts, holds and changed settings. Tick several to lay them over each other, each from its own start. Any time between two dates can be shown too, also without a run. Each run has a name and a run sheet for the salt, masses, lids and notes, which you can fill in at any time.
-- **Settings:** which probe is which, the smart plug's address, the alerts, and a test of them.
+- **Settings:** which probe is which, the smart plug's address, the alerts and a test of them, and the state of the server and its backups.
 
 Drag in a plot to zoom, drag with the right button or with Shift to move, and double-click to see everything again. This is the same as in the simulator. The dotted lines are the events of the list. A curve has about 1,500 points at most. When there are more readings, each step keeps its lowest and highest value, so a short spike stays visible, and zooming in loads finer steps. Nothing is averaged.
 
@@ -81,6 +114,8 @@ Every 5 seconds the server asks for all entries after the last one it has. An an
 - `control.py`: everything that needs the password. It passes commands on, and the ESP32 decides
 - `recipes.py`: turns scenario files into recipes, and works out the curve for the preview
 - `alerts.py`: what to report, and sending it through ntfy. Messages go through the database, so a restart neither forgets nor repeats one
+- `backup.py`: the daily copies
+- `autostart.py`: `--install` and `--uninstall`
 - `collector.py`: when to ask, and what to do if there is no answer
 - `store.py`: the database, one SQLite file. Its tables are explained at the top
 - `export.py`: CSV files
@@ -98,4 +133,4 @@ uv run ruff check .
 uv run ruff format .
 ```
 
-GitHub runs them on Windows and Linux for every pull request.
+GitHub runs them on Windows and Linux for every pull request. Only there, one more test installs the server for a moment and removes it again.

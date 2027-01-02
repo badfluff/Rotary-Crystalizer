@@ -10,6 +10,7 @@ from pathlib import Path
 class Config:
     esp32: str = 'http://bath.local'
     data: Path = Path('data')
+    backup: Path | None = None  # a second folder for the backups
     port: int = 8000
     password: str = ''  # for changes on the pages. Empty: nobody can change anything
     esp32_password: str = ''
@@ -38,9 +39,13 @@ def load(path: Path) -> Config:
     channel = content.get('ntfy_channel', '')
     if not isinstance(channel, str) or not re.fullmatch('[-_A-Za-z0-9]{0,64}', channel):
         raise ValueError('ntfy_channel can only have up to 64 letters, digits, - and _')
+    backup = content.get('backup', '')
+    if not isinstance(backup, str):
+        raise ValueError('backup must be the name of a folder, or ""')
     return Config(
         esp32=(esp32 if '://' in esp32 else f'http://{esp32}').rstrip('/'),
         data=path.resolve().parent / data,
+        backup=path.resolve().parent / backup if backup else None,
         port=port,
         ntfy_channel=channel,
         **passwords,
