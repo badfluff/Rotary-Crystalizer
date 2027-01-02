@@ -70,7 +70,11 @@ def unit(python, config):
 
 def _run(*command):
     """Raises an OSError with what the command said."""
-    result = subprocess.run(command, capture_output=True, text=True, errors='replace')
+    options = {'stdin': subprocess.DEVNULL, 'capture_output': True, 'timeout': 60}
+    try:
+        result = subprocess.run(command, text=True, errors='replace', **options)
+    except subprocess.TimeoutExpired as error:
+        raise OSError(f'{" ".join(command)} did not finish') from error
     if result.returncode:
         said = (result.stderr or result.stdout).strip()
         raise OSError(f'{command[0]} failed: {said}')
@@ -115,7 +119,7 @@ def uninstall():
             _run('schtasks', '/query', '/tn', TASK)
         except OSError:
             return False
-        subprocess.run(['schtasks', '/end', '/tn', TASK], capture_output=True)
+        _run('schtasks', '/end', '/tn', TASK)
         _run('schtasks', '/delete', '/tn', TASK, '/f')
         return True
     if not _unit_path().exists():

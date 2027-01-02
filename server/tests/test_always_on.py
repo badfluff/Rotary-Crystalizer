@@ -123,18 +123,29 @@ def test_linux_unit():
 
 def _answers(port):
     try:
-        with urlopen(f'http://localhost:{port}/api/server', timeout=2):
+        with urlopen(f'http://127.0.0.1:{port}/api/server', timeout=2):
             return True
     except OSError:
         return False
 
 
 def _wait(condition):
-    for _ in range(60):
+    end = time.monotonic() + 45
+    while time.monotonic() < end:
         if condition():
             return True
         time.sleep(0.5)
     return False
+
+
+def _what_happened(log):
+    """For the message of a test that failed."""
+    if sys.platform == 'win32':
+        command = ['schtasks', '/query', '/tn', autostart.TASK, '/v', '/fo', 'list']
+    else:
+        command = ['systemctl', '--user', 'status', autostart.SERVICE]
+    said = subprocess.run(command, capture_output=True, text=True, timeout=30).stdout
+    return f'{said}\n{log.read_text(encoding="utf-8") if log.exists() else "no server.log"}'
 
 
 @pytest.mark.skipif('TEST_AUTOSTART' not in os.environ, reason='changes the system')
@@ -147,18 +158,19 @@ def test_autostart(tmp_path):
 
     def run(option):
         command = [sys.executable, '-m', 'bathserver', option, str(path)]
-        result = subprocess.run(command, capture_output=True, text=True)
+        result = subprocess.run(command, capture_output=True, text=True, timeout=300)
         assert result.returncode == 0, result.stdout + result.stderr
 
+    log = folder / 'data' / 'server.log'
     run('--install')
     try:
-        assert _wait(lambda: _answers(port))
+        assert _wait(lambda: _answers(port)), _what_happened(log)
         run('--install')  # for example after an update
-        assert _wait(lambda: _answers(port))
+        assert _wait(lambda: _answers(port)), _what_happened(log)
     finally:
         run('--uninstall')
     assert _wait(lambda: not _answers(port))
-    assert 'Collecting failed' in (folder / 'data' / 'server.log').read_text(encoding='utf-8')
+    assert 'Collecting failed' in log.read_text(encoding='utf-8')
     db = sqlite3.connect(folder / 'data' / 'bath.db')
     assert db.execute('PRAGMA quick_check').fetchone() == ('ok',)
     db.close()
