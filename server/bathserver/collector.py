@@ -89,6 +89,32 @@ class PlugReader:
         return PLUG_PERIOD_S
 
 
+class Live:
+    """What the ESP32 says about this moment. It is only asked while someone has the page open."""
+
+    AGE_S = 1.5  # several open pages share an answer
+
+    def __init__(self, device, clock=time.time):
+        self._device = device
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._asked = None
+        self._state = {'address': device.address, 'status': None, 'answered': None, 'problem': ''}
+
+    def state(self):
+        """The last answer, when it came, and why there is no newer one."""
+        with self._lock:
+            if self._asked is None or not 0 <= self._clock() - self._asked < self.AGE_S:
+                try:
+                    status = self._device.status()
+                    answer = {'status': status, 'answered': self._clock(), 'problem': ''}
+                    self._state = {**self._state, **answer}
+                except (OSError, ValueError) as error:
+                    self._state = {**self._state, 'problem': str(error) or type(error).__name__}
+                self._asked = self._clock()
+            return self._state
+
+
 class Background:
     """Runs a `collect` again and again in its own thread."""
 

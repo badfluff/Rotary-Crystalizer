@@ -1,14 +1,23 @@
 """The pages, and the addresses under /api that they use. Nothing here changes anything yet."""
 
+import mimetypes
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import export
+from .curves import view
+
+# Windows lets other programs change these, and a browser refuses a script of the wrong type.
+mimetypes.add_type('text/javascript', '.js')
+mimetypes.add_type('text/css', '.css')
+
+
+STATIC = Path(__file__).parent / 'static'
 
 
 def _file(text, name):
@@ -19,7 +28,7 @@ def _file(text, name):
     )
 
 
-def make_app(store, collector, background=()):
+def make_app(store, collector, live, background=()):
     @asynccontextmanager
     async def lifespan(_):
         for task in background:
@@ -30,9 +39,30 @@ def make_app(store, collector, background=()):
 
     app = FastAPI(title='Crystallizer', lifespan=lifespan)
 
+    def find(id):
+        run = store.run(id)
+        if run is None:
+            raise HTTPException(404, 'There is no such run')
+        return run
+
     @app.get('/api/collector')
     def collector_state():
         return collector.state()
+
+    @app.get('/api/live')
+    def live_state():
+        return live.state()
+
+    @app.get('/api/view')
+    def curves(run: int | None = None, start: int | None = None, end: int | None = None):
+        """Curves and events. Times are in seconds since 1970."""
+        if run is None and (start is None or end is None):
+            raise HTTPException(400, 'Give a run, or a start and an end')
+        return view(store, None if run is None else find(run), start, end)
+
+    @app.get('/runs')
+    def runs_page():
+        return FileResponse(STATIC / 'runs.html')
 
     @app.get('/api/runs')
     def runs():
@@ -40,9 +70,7 @@ def make_app(store, collector, background=()):
 
     @app.get('/api/runs/{id}.csv')
     def run_csv(id: int):
-        run = store.run(id)
-        if run is None:
-            raise HTTPException(404, 'There is no such run')
+        run = find(id)
         started = f'{datetime.fromtimestamp(run["start"]):_%Y-%m-%d_%H-%M}' if run['start'] else ''
         return _file(export.run_csv(store, run), f'run_{run["number"]}{started}.csv')
 
@@ -52,7 +80,7 @@ def make_app(store, collector, background=()):
         if start.timestamp() > end.timestamp():
             raise HTTPException(400, 'The start must be before the end')
         text = export.time_csv(store, int(start.timestamp()), int(end.timestamp()))
-        return _file(text, f'bath_{start:%Y-%m-%d_%H-%M}.csv')
+        return _file(text, f'bath_{start.astimezone():%Y-%m-%d_%H-%M}.csv')
 
-    app.mount('/', StaticFiles(directory=Path(__file__).parent / 'static', html=True))
+    app.mount('/', StaticFiles(directory=STATIC, html=True))
     return app

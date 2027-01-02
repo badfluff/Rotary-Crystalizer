@@ -9,7 +9,7 @@ from pathlib import Path
 import uvicorn
 
 from . import config
-from .collector import Background, Collector, PlugReader
+from .collector import Background, Collector, Live, PlugReader
 from .device import Device
 from .store import Store
 from .web import make_app
@@ -36,7 +36,7 @@ def main():
     ]
     logging.info('Collecting from %s into %s', settings.esp32, store.path)
     logging.info('The page is at http://localhost:%d', settings.port)
-    app = make_app(store, collector, background)
+    app = make_app(store, collector, Live(device), background)
     uvicorn.run(app, host='0.0.0.0', port=settings.port, log_level='warning')
 
 

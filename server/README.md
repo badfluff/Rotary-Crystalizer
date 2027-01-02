@@ -1,6 +1,6 @@
 # Log server
 
-Collects the ESP32's log, keeps it for good in a database, and gives it back as CSV files that the simulator opens. The ESP32 doesn't need it to finish a run. If the server was off, it fetches what it missed: everything from the last 9 hours, or from more than 2 days if nobody collected the log in between.
+Collects the ESP32's log, keeps it for good in a database, shows it as plots, and gives it back as CSV files that the simulator opens. The ESP32 doesn't need it to finish a run. If the server was off, it fetches what it missed: everything from the last 9 hours, or from more than 2 days if nobody collected the log in between.
 
 ## Start it
 
@@ -24,6 +24,13 @@ uv run python tests/fake_esp32.py --speed 60
 
 This pretends to be the ESP32 with a run going on, 60 times as fast as real time. In a second terminal, make a file `data/try.toml` with the lines `esp32 = "http://localhost:8001"` and `data = "try"`, and start `uv run bathserver data/try.toml`. Its database stays apart from the real one.
 
+## The pages
+
+- **Live:** the present values, and plots of the last hours or of the run that is going on. The ESP32 is only asked for these while someone has the page open.
+- **Past runs:** tick one run to see its plots, its recipe and settings, and what happened, such as restarts, holds and changed settings. Tick several to lay them over each other, each from its own start. Any time between two dates can be shown too, also without a run.
+
+Drag in a plot to zoom, drag with the right button or with Shift to move, and double-click to see everything again. This is the same as in the simulator. The dotted lines are the events of the list. A curve has about 1,500 points at most. When there are more readings, each step keeps its lowest and highest value, so a short spike stays visible, and zooming in loads finer steps. Nothing is averaged.
+
 ## The CSV files
 
 The columns are the same as those of `tools/bath_log.py`, and `heater_watts` from the smart plug at the end. That is what the whole hot plate takes, with its stirrer. It is empty if the plug didn't answer in the 15 seconds before.
@@ -41,7 +48,8 @@ Every 5 seconds the server asks for all entries after the last one it has. An an
 - `collector.py`: when to ask, and what to do if there is no answer
 - `store.py`: the database, one SQLite file. Its tables are explained at the top
 - `export.py`: CSV files
-- `web.py`, `static/`: the page
+- `curves.py`: the plots' curves and the list of events
+- `web.py`, `static/`: the pages. The plots are drawn by [uPlot](https://github.com/leeoniya/uPlot), which is in `static/vendor/`
 - `config.py`: reads `bath.toml`
 
 Three days at full rate take about 19 MB. Nothing is deleted.

@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Crystallizer – Past runs</title>
+    <link rel="stylesheet" href="vendor/uPlot.min.css">
+    <link rel="stylesheet" href="style.css">
+    <script src="vendor/uPlot.iife.min.js" defer></script>
+    <script type="module" src="runs.js"></script>
+</head>
+<body>
+    <nav><strong>Crystallizer</strong> <a href="/">Live</a> <a href="/runs" aria-current="page">Past runs</a></nav>
+    <main>
+        <div id="notices"></div>
+        <p id="noRuns" hidden>No runs yet.</p>
+        <div class="scroll">
+            <table id="runs" hidden>
+                <thead>
+                    <tr><th>Show</th><th>Run</th><th>Controller</th><th>Start</th><th>Length</th><th>Readings lost</th><th></th></tr>
+                </thead>
+                <tbody></tbody>
+            </table>
+        </div>
+        <p class="quiet">Tick several runs to lay them over each other.</p>
+        <details id="spanDetails">
+            <summary>Readings between two times, also without a run</summary>
+            <form id="spanForm" class="row">
+                <label>From <input type="datetime-local" name="start" required></label>
+                <label>To <input type="datetime-local" name="end" required></label>
+                <button value="show">Show</button>
+                <button value="csv">Download CSV</button>
+            </form>
+        </details>
+
+        <section id="view" hidden>
+            <h2 id="title"></h2>
+            <button id="back" type="button" hidden>Show everything</button>
+            <div id="charts"></div>
+            <div id="details"></div>
+        </section>
+    </main>
+</body>
+</html>

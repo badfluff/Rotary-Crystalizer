@@ -6,7 +6,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
-from .log_format import CLOCK, decode
+from .log_format import CLOCK, START, decode
 
 VERSION = 1
 SCHEMA = """
@@ -212,6 +212,28 @@ class Store:
                 if row['time'] is not None:
                     entry.time, entry.clock_set = row['time'], True
                 yield entry, row['run']
+
+    def raw_entries(self, run=None, start=None, end=None):
+        """(time, run, the 32 bytes) of every entry whose time is known, for the plots."""
+        query, values = 'SELECT e.time, e.run, e.raw FROM entries e', {}
+        if run is not None:
+            query += (
+                ' JOIN runs r ON r.id = :run AND e.log = r.log'
+                # A restart during the run is logged before the run goes on.
+                f' AND (e.run = r.id OR e.type = {START})'
+                ' AND e.number BETWEEN r.first_entry AND r.last_entry'
+            )
+            values['run'] = run
+        query += ' WHERE e.time IS NOT NULL'
+        if start is not None:
+            query += ' AND e.time >= :start'
+            values['start'] = start
+        if end is not None:
+            query += ' AND e.time <= :end'
+            values['end'] = end
+        with self._open() as db:
+            db.row_factory = None
+            return db.execute(query, values).fetchall()
 
     def plug_between(self, start, end):
         """(time, watts) in order."""

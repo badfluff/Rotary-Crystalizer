@@ -40,6 +40,8 @@ def entry(number, time, kind, clock_set, content=b'', boot=1, run=0):
 class FakeEsp32:
     """Its time only moves with advance(). `capacity`: how many entries the log holds."""
 
+    address = 'http://fake'
+
     def __init__(self, capacity=32768, now=NOW, clock_set=True):
         self.capacity = capacity
         self.now = now
@@ -49,6 +51,7 @@ class FakeEsp32:
         self.plug_watts = 60.0
         self.asked = []  # what `after` was in each request
         self.away = False
+        self.water, self.power = 21.0, 0.0
         self.erase('ab12')
         self._start(clock_set)
 
@@ -56,6 +59,7 @@ class FakeEsp32:
         """A new log, whose numbers start again at 1."""
         self.name, self.entries, self.newest = name, {}, 0
         self.runs, self.run, self.last_run = {}, None, 0
+        self.recipe_s, self.held, self.hold_kind = 0, None, 'none'
         self._collected = self.now
         self._skipped = 0
 
@@ -78,6 +82,7 @@ class FakeEsp32:
         self.last_run = 1 if forget_numbers else self.last_run + 1
         layout = next(c['layout'] for c in self.controllers if c['name'] == controller)
         self.run = self.last_run
+        self.recipe_s, self.held, self.hold_kind = 0, None, 'none'
         self.runs[self.run] = {
             'number': self.run,
             'start_time': int(self.now) if self.clock_set else 0,
@@ -103,24 +108,48 @@ class FakeEsp32:
     def advance(self, seconds):
         for _ in range(int(seconds)):
             self.now += 1
+            if self.run and self.held is None:
+                self.recipe_s += 1
             self._skipped += 1
             # See log_pace.hpp: every 10th reading after 3 hours that nobody asked.
             if self.now - self._collected < 3 * 3600 or self._skipped == 10:
                 self._skipped = 0
                 self._reading()
 
-    def water(self):
-        return 45 + 5 * math.sin(self.now / 3600)
+    def target(self):
+        if not self.run:
+            return 0
+        if self.held is not None:
+            return self.held
+        return max(55 - 0.3 * max(self.recipe_s / 3600 - 4, 0), 25)
+
+    def hold(self, kind):
+        """Changes the hold: 'by_hand', 'too_cold', 'reheating' or 'none'."""
+        self.held = None if kind == 'none' else self.target()
+        self.hold_kind = kind
+        content = struct.pack(
+            '<IfBBBBf', self.recipe_s, 0.3, 1, 0, lf.HOLDS.index(kind), 1, self.held or 0
+        )
+        self._log(lf.STATE, content)
 
     def _reading(self):
-        temperatures = (round(v * 256) for v in (self.water(), 25, 21, 45))
-        self._log(lf.READING, struct.pack('<8h', *temperatures, 3000, 300, -20, lf.MISSING))
+        aim = self.target() + 0.1 * math.sin(self.now / 300) if self.run else 21
+        self.water += max(-0.002, min(0.03, (aim - self.water) / 300))
+        self.power = max(0, min(1, (self.target() - self.water) * 0.5 + 0.2)) if self.run else 0
+        values = (self.water, 21 + (self.water - 21) / 8, 21, self.target())
+        temperatures = (round(v * 256) for v in values)
+        controller_data = (300, -20, lf.MISSING)
+        self._log(
+            lf.READING,
+            struct.pack('<8h', *temperatures, round(self.power * 10000), *controller_data),
+        )
 
     def _log(self, kind, content):
         self.newest += 1
+        run = 0 if kind == lf.START else self.run or 0
         when = self.now if self.clock_set else self.now - self.started
         self.entries[self.newest] = entry(
-            self.newest, when, kind, self.clock_set, content, self.boot, self.run or 0
+            self.newest, when, kind, self.clock_set, content, self.boot, run
         )
         self.entries.pop(self.newest - self.capacity, None)
 
@@ -154,9 +183,33 @@ class FakeEsp32:
     def status(self):
         if self.away:
             raise OSError('away')
-        status = {'temperature': round(self.water(), 4), 'target': 45, 'heating_power': 0.3}
+        status = {
+            'temperature': round(self.water, 4),
+            'target': round(self.target(), 4),
+            'heating_power': round(self.power, 4),
+            'T_tote': round(21 + (self.water - 21) / 8, 4),
+            'T_room': 21,
+            'relay_on': self.power > 0.5,
+            'sensor_valid': True,
+            'control_mode': 'running' if self.run else 'idle',
+            'fault': 'none',
+            'manual_left_s': 0,
+            'terms': {},
+        }
+        if self.run:
+            status['terms'] = {'p_term': 0.3, 'i_term': -0.02, 'd_term': None}
+            status['run'] = {
+                'number': self.run,
+                'controller': self.runs[self.run]['controller'],
+                'time_s': self.recipe_s,
+                'hold': self.hold_kind,
+                'recipe_C': round(self.target(), 4),
+                'waiting_for_clock': False,
+                'end_s': 4 * 3600 + 100 * 3600,
+            }
         if self.plug_address:
-            status['plug'] = {'address': self.plug_address}
+            watts = {'watts': self.plug_watts, 'powered': True, 'since_answer_s': 20}
+            status['plug'] = {'address': self.plug_address, **watts, 'problem': ''}
         return status
 
 

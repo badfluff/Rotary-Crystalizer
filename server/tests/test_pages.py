@@ -8,12 +8,13 @@ from fake_esp32 import NOW
 from fastapi.testclient import TestClient
 
 from bathserver import config
+from bathserver.collector import Live
 from bathserver.web import make_app
 
 
 @pytest.fixture
-def client(store, collector):
-    return TestClient(make_app(store, collector))
+def client(esp, store, collector):
+    return TestClient(make_app(store, collector, Live(esp)))
 
 
 def rows(answer):
@@ -37,8 +38,8 @@ def test_a_run_as_csv_follows_the_rules_of_the_simulator(esp, store, collector, 
     times = [datetime.fromisoformat(r['timestamp']) for r in data]
     assert all(t.tzinfo for t in times)
     assert [t.timestamp() for t in times] == list(range(NOW + 6, NOW + 26))
-    assert all(float(r['temperature']) > 0 and float(r['target']) == 45 for r in data)
-    assert {r['heating_power'] for r in data} == {'0.3'}
+    assert all(float(r['temperature']) > 0 and float(r['target']) == 55 for r in data)
+    assert {r['heating_power'] for r in data} == {'1.0'}
     first = data[0]
     assert (first['p_term'], first['i_term'], first['d_term']) == ('0.3', '-0.02', '')
     watts = [r['heater_watts'] for r in data]
@@ -71,8 +72,9 @@ def test_readings_whose_time_was_never_known_are_left_out(esp, collector, client
 
 
 def test_page_and_state(esp, collector, client):
-    assert 'Crystallizer log' in client.get('/').text
-    assert client.get('/script.js').status_code == 200
+    assert 'Live' in client.get('/').text
+    assert 'Past runs' in client.get('/runs').text
+    assert client.get('/live.js').headers['content-type'].startswith('text/javascript')
     assert client.get('/api/runs/5.csv').status_code == 404
     assert client.get('/api/collector').json()['last_answer'] is None
     collector.collect()

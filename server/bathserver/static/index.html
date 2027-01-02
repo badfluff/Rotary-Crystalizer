@@ -3,33 +3,31 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Crystallizer log</title>
+    <title>Crystallizer – Live</title>
+    <link rel="stylesheet" href="vendor/uPlot.min.css">
     <link rel="stylesheet" href="style.css">
+    <script src="vendor/uPlot.iife.min.js" defer></script>
+    <script type="module" src="live.js"></script>
 </head>
 <body>
+    <nav><strong>Crystallizer</strong> <a href="/" aria-current="page">Live</a> <a href="/runs">Past runs</a></nav>
     <main>
-        <h1>Crystallizer log</h1>
-        <p id="collector">Loading…</p>
-
-        <h2>Runs</h2>
-        <p id="noRuns" hidden>No runs yet.</p>
-        <div class="scroll">
-            <table id="runs" hidden>
-                <thead>
-                    <tr><th>Run</th><th>Controller</th><th>Start</th><th>Length</th><th>Readings lost</th><th></th></tr>
-                </thead>
-                <tbody></tbody>
-            </table>
+        <div id="notices"></div>
+        <p id="answer" hidden>You can answer on <a id="esp32">the ESP32's own page</a>.</p>
+        <p id="mode" class="lead">Asking the ESP32…</p>
+        <progress id="progress" max="1" hidden></progress>
+        <dl id="values" class="tiles"></dl>
+        <div class="row">
+            <label>Show <select id="span">
+                <option value="3600">the last hour</option>
+                <option value="21600">the last 6 hours</option>
+                <option value="86400">the last 24 hours</option>
+                <option value="run">this run</option>
+            </select></label>
+            <button id="back" type="button" hidden>Back to now</button>
         </div>
-
-        <h2>Readings between two times</h2>
-        <p>Also has what was measured without a run, for example in manual mode.</p>
-        <form action="api/readings.csv">
-            <label>From <input type="datetime-local" name="start" required></label>
-            <label>To <input type="datetime-local" name="end" required></label>
-            <button>Download CSV</button>
-        </form>
+        <div id="charts"></div>
+        <p id="collector" class="quiet"></p>
     </main>
-    <script src="script.js"></script>
 </body>
 </html>
