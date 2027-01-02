@@ -1,5 +1,6 @@
 """Reads bath.toml."""
 
+import re
 import tomllib
 from dataclasses import dataclass, fields
 from pathlib import Path
@@ -12,6 +13,7 @@ class Config:
     port: int = 8000
     password: str = ''  # for changes on the pages. Empty: nobody can change anything
     esp32_password: str = ''
+    ntfy_channel: str = ''  # empty: no messages to your phone
 
 
 def load(path: Path) -> Config:
@@ -33,9 +35,13 @@ def load(path: Path) -> Config:
     for name, value in passwords.items():
         if not isinstance(value, str) or 0 < len(value) < 8:
             raise ValueError(f'{name} must be a text with at least 8 characters, or ""')
+    channel = content.get('ntfy_channel', '')
+    if not isinstance(channel, str) or not re.fullmatch('[-_A-Za-z0-9]{0,64}', channel):
+        raise ValueError('ntfy_channel can only have up to 64 letters, digits, - and _')
     return Config(
         esp32=(esp32 if '://' in esp32 else f'http://{esp32}').rstrip('/'),
         data=path.resolve().parent / data,
         port=port,
+        ntfy_channel=channel,
         **passwords,
     )

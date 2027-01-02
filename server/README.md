@@ -19,7 +19,7 @@ To start and control runs from the pages, enter two passwords in `bath.toml`:
 - `password` is for the pages. Make one up. Your browser asks for it at the first change and then remembers it. Everyone on the home network can look without it.
 - `esp32_password` is the command password from `src/Secrets.hpp`. It never leaves the server, except to the ESP32.
 
-Both travel over your Wi-Fi without encryption, so don't use one that you use elsewhere.
+The passwords travel over your Wi-Fi without encryption, so don't use one that you use elsewhere.
 
 If the ESP32 isn't found, write its address instead of `bath.local` in `bath.toml`. That file and the folder `data` stay out of Git.
 
@@ -46,11 +46,23 @@ Then start `uv run bathserver data/try.toml`. Its database stays apart from the 
 - **New run:** put a recipe together from steps, ramps and holds, take one temperature, or open a scenario file of the simulator. Pick a controller and its settings. Recipes and settings can be saved for the next time. **Check** looks at the probes, the plug and the log before you can start. Only what the ESP32 would refuse keeps you from starting.
 - **Manual:** a fixed heater power, with a temperature limit and a time limit.
 - **Past runs:** tick one run to see its plots, its recipe and settings, and what happened, such as restarts, holds and changed settings. Tick several to lay them over each other, each from its own start. Any time between two dates can be shown too, also without a run. Each run has a name and a run sheet for the salt, masses, lids and notes, which you can fill in at any time.
-- **Settings:** which probe is which, the smart plug's address, and a test alert.
+- **Settings:** which probe is which, the smart plug's address, the alerts, and a test of them.
 
 Drag in a plot to zoom, drag with the right button or with Shift to move, and double-click to see everything again. This is the same as in the simulator. The dotted lines are the events of the list. A curve has about 1,500 points at most. When there are more readings, each step keeps its lowest and highest value, so a short spike stays visible, and zooming in loads finer steps. Nothing is averaged.
 
 If a command gets no answer, it may still have arrived. The page says so, and the Live page shows what is true.
+
+## Alerts
+
+The ESP32 sends the urgent messages to your phone itself: a hold, a locked heater, a silent probe, a hot plate without power and a restart. The server adds what the ESP32 can't know:
+
+- **The ESP32 doesn't answer,** or its log can't be stored, for 5 minutes. It is marked as urgent if a run was going on. Another message comes when it works again.
+- **The recipe is finished.** The bath keeps its last temperature until you end the run.
+- **Readings were lost,** because the server was off for too long.
+
+Write your channel into `bath.toml` as `ntfy_channel`. It can be the same as `NTFY_CHANNEL` in the firmware; its README explains how to make one up. **Send a test** on the Settings page shows whether it works, and the last 20 messages are listed there.
+
+Each message comes once, also if the server restarts. Without internet they wait for up to a day. If this computer is off or asleep, nobody tells you about a silent ESP32.
 
 ## The CSV files
 
@@ -68,6 +80,7 @@ Every 5 seconds the server asks for all entries after the last one it has. An an
 - `device.py`: the requests to the ESP32 and the smart plug
 - `control.py`: everything that needs the password. It passes commands on, and the ESP32 decides
 - `recipes.py`: turns scenario files into recipes, and works out the curve for the preview
+- `alerts.py`: what to report, and sending it through ntfy. Messages go through the database, so a restart neither forgets nor repeats one
 - `collector.py`: when to ask, and what to do if there is no answer
 - `store.py`: the database, one SQLite file. Its tables are explained at the top
 - `export.py`: CSV files

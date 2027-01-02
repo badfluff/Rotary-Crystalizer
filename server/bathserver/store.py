@@ -72,6 +72,24 @@ CREATE TABLE saved (
     PRIMARY KEY (kind, name)
 );
 """,
+    """
+-- Messages for your phone. The key makes sure that each comes only once.
+CREATE TABLE alerts (
+    id INTEGER PRIMARY KEY,
+    kind TEXT NOT NULL,
+    key TEXT NOT NULL,
+    time INTEGER NOT NULL,   -- when it was noticed
+    since INTEGER,           -- when it began, for 'silent'
+    title TEXT NOT NULL,
+    text TEXT NOT NULL,
+    urgent INTEGER NOT NULL,
+    sent INTEGER,            -- when, or NULL
+    UNIQUE (kind, key)
+);
+-- What was lost before there were alerts is no news.
+ALTER TABLE gaps ADD COLUMN told INTEGER NOT NULL DEFAULT 0;
+UPDATE gaps SET told = 1;
+""",
 ]
 VERSION = len(_UPGRADES)
 
@@ -171,6 +189,69 @@ class Store:
     def add_plug(self, time, watts):
         with self._write() as db:
             db.execute('INSERT OR REPLACE INTO plug VALUES (?, ?)', (int(time), watts))
+
+    # --- Alerts ---
+
+    def add_alert(self, kind, key, time, title, text, since=None, urgent=False):
+        """Does nothing if there is one of this kind with the same key."""
+        with self._write() as db:
+            db.execute(
+                'INSERT OR IGNORE INTO alerts (kind, key, time, since, title, text, urgent) '
+                'VALUES (?, ?, ?, ?, ?, ?, ?)',
+                (kind, key, int(time), since, title, text, urgent),
+            )
+
+    def alerts(self, count):
+        """The newest first."""
+        with self._open() as db:
+            rows = db.execute(
+                'SELECT time, title, text, sent FROM alerts ORDER BY id DESC LIMIT ?', (count,)
+            )
+            return [dict(r) for r in rows]
+
+    def unsent_alerts(self, after):
+        with self._open() as db:
+            return db.execute(
+                'SELECT * FROM alerts WHERE sent IS NULL AND time > ? ORDER BY id', (after,)
+            ).fetchall()
+
+    def alert_sent(self, id, time):
+        with self._write() as db:
+            db.execute('UPDATE alerts SET sent = ? WHERE id = ?', (int(time), id))
+
+    def silent_since(self):
+        """If there was an alert about a silent ESP32 and it hasn't answered since."""
+        with self._open() as db:
+            row = db.execute(
+                "SELECT kind, since FROM alerts WHERE kind IN ('silent', 'answers') "
+                'ORDER BY id DESC LIMIT 1'
+            ).fetchone()
+            return row['since'] if row and row['kind'] == 'silent' else None
+
+    def untold_losses(self):
+        """Overwritten entries without an alert, with the times of their neighbors."""
+        with self._open() as db:
+            return db.execute(
+                """SELECT gaps.log || ':' || first AS key, last - first + 1 AS count,
+                       a.time AS start, b.time AS end
+                   FROM gaps
+                   LEFT JOIN entries a ON a.log = gaps.log AND a.number = first - 1
+                   LEFT JOIN entries b ON b.log = gaps.log AND b.number = last + 1
+                   -- Number 1: from before the server knew this log.
+                   WHERE lost AND NOT told AND first > 1 AND NOT EXISTS (
+                       SELECT 1 FROM alerts WHERE kind = 'lost' AND key = gaps.log || ':' || first
+                   )"""
+            ).fetchall()
+
+    def present_run(self):
+        """The run that the newest entry belongs to, or None."""
+        with self._open() as db:
+            return db.execute(
+                """SELECT runs.id, runs.number, runs.name
+                   FROM runs JOIN entries e ON e.run = runs.id
+                   WHERE e.log = (SELECT id FROM logs ORDER BY last_used DESC LIMIT 1)
+                   AND e.number = (SELECT max(number) FROM entries WHERE log = e.log)"""
+            ).fetchone()
 
     # --- What you write down ---
 
@@ -380,10 +461,16 @@ def _add_gaps(db, log, previous, oldest, numbers):
     for number in numbers:
         first = previous + 1
         if first < oldest <= number:
-            db.execute('INSERT INTO gaps VALUES (?, ?, ?, 1)', (log, first, oldest - 1))
+            db.execute(
+                'INSERT INTO gaps (log, first, last, lost) VALUES (?, ?, ?, 1)',
+                (log, first, oldest - 1),
+            )
             first = oldest
         if first < number:
-            db.execute('INSERT INTO gaps VALUES (?, ?, ?, 0)', (log, first, number - 1))
+            db.execute(
+                'INSERT INTO gaps (log, first, last, lost) VALUES (?, ?, ?, 0)',
+                (log, first, number - 1),
+            )
         previous = number
 
 

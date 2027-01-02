@@ -1,5 +1,5 @@
 import {
-    attempt, byId, element, field, forgetPassword, formatNumber, get, post, repeat, select, showNotices,
+    attempt, byId, element, field, forgetPassword, formatNumber, formatTime, get, post, repeat, select, showNotices,
 } from './common.js';
 
 const ROLES = { none: 'No role', water: 'Water', tote: 'Tote air', room: 'Room' };
@@ -37,7 +37,18 @@ function showProbes(probes) {
 
 let plugShown = false;
 
+function showServerAlerts({ configured, problem, last }) {
+    byId('serverAlertState').textContent = configured ? `On. ${problem}` : 'Off. Enter a channel in bath.toml.';
+    byId('alerts').replaceChildren(...last.map((alert) => {
+        const row = document.createElement('tr');
+        const sent = alert.sent ? '' : ' (not sent)';
+        row.append(element('td', formatTime(alert.time)), element('td', `${alert.title}${sent}. ${alert.text}`));
+        return row;
+    }));
+}
+
 async function refresh() {
+    get('/api/alerts').then(showServerAlerts, () => {}); // also if the ESP32 is silent
     try {
         const [{ status, problem }, { probes }] = await Promise.all([get('/api/live'), get('/api/esp32/probes')]);
         showNotices(problem ? [`The ESP32 doesn't answer: ${problem}.`] : []);
@@ -61,6 +72,7 @@ byId('plugForm').addEventListener('submit', async (event) => {
     if (await attempt(() => post('/api/esp32/plug', { address: byId('plug').value.trim() }))) refresh();
 });
 byId('testAlert').addEventListener('click', () => attempt(() => post('/api/esp32/alerts/test')));
+byId('testServerAlert').addEventListener('click', () => attempt(() => post('/api/alerts/test')));
 byId('forget').addEventListener('click', forgetPassword);
 
 repeat(refresh, 2000);

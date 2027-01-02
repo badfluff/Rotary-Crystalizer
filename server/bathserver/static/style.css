@@ -63,3 +63,4 @@ button { cursor: pointer; }
 dialog { max-width: 24rem; }
 dialog::backdrop { background: #0008; }
 [hidden] { display: none !important; }
+#alerts td { white-space: normal; vertical-align: top; }

@@ -9,6 +9,7 @@ from pathlib import Path
 import uvicorn
 
 from . import config
+from .alerts import Sender, Watch
 from .collector import Background, Collector, Live, PlugReader
 from .control import add_control
 from .device import Device
@@ -31,17 +32,22 @@ def main():
 
     device = Device(settings.esp32, settings.esp32_password)
     collector = Collector(device, store)
+    live = Live(device)
+    sender = Sender(store, settings.ntfy_channel)
     background = [
         Background(collector.collect, 'collector'),
         Background(PlugReader(device, store).collect, 'plug'),
+        Background(Watch(store, collector, live).collect, 'watch'),
+        Background(sender.collect, 'sender'),
     ]
     logging.info('Collecting from %s into %s', settings.esp32, store.path)
     logging.info('The page is at http://localhost:%d', settings.port)
     if not settings.password:
         logging.info('bath.toml has no password, so nothing can be changed on the pages')
-    live = Live(device)
+    if not settings.ntfy_channel:
+        logging.info('bath.toml has no ntfy_channel, so no alerts are sent')
     app = make_app(store, collector, live, background)
-    add_control(app, settings.password, device, store, collector, live)
+    add_control(app, settings.password, device, store, collector, live, sender)
     add_pages(app)
     uvicorn.run(app, host='0.0.0.0', port=settings.port, log_level='warning')
 
